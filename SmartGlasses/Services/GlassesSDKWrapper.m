@@ -2,23 +2,33 @@
 //  GlassesSDKWrapper.m
 //  SmartGlasses
 //
-//  Реализация обёртки над QCSDK очков.
-//  Подписывается на QCSDKManagerDelegate и транслирует события через свой делегат.
+//  Реализация центрального координатора TARS.
+//  Обрабатывает весь пайплайн: жест → STT → сервер → TTS → очки.
 //
 
 #import "GlassesSDKWrapper.h"
+#import "GatewayService.h"
+#import "TTSService.h"
+#import "TARSHotwordDetector.h"
 #import <QCSDK/QCSDKManager.h>
+#import <QCSDK/QCSDKCmdCreator.h>
+#import <QCSDK/QCDFU_Utils.h>
 
-@interface GlassesSDKWrapper () <QCSDKManagerDelegate>
+/// Ключ языка перевода в NSUserDefaults
+static NSString *const kTranslateLangKey = @"TARSTranslateTo";
 
-/// Внутренняя очередь для безопасной обработки аудио
-@property (nonatomic, strong) dispatch_queue_t audioProcessingQueue;
+@interface GlassesSDKWrapper () <QCSDKManagerDelegate, TARSHotwordDetectorDelegate, TTSServiceDelegate>
 
-/// Буфер для накопления PCM-данных голоса
-@property (nonatomic, strong) NSMutableData *audioBuffer;
+/// Буфер для сборки JPEG-чанков с камеры
+@property (nonatomic, strong) NSMutableData *imageBuffer;
+/// Режим vision для текущей съёмки
+@property (nonatomic, copy) NSString *pendingVisionMode;
 
-/// YES — идёт приём голосовых данных от очков
-@property (nonatomic, assign) BOOL isReceivingAudio;
+/// YES — сейчас идёт запрос к серверу или воспроизведение ответа
+@property (nonatomic, assign) BOOL isBusy;
+
+/// Текущий режим (readwrite внутри)
+@property (nonatomic, assign, readwrite) TARSRequestMode currentMode;
 
 @end
 
@@ -29,20 +39,22 @@
 + (instancetype)shared {
     static GlassesSDKWrapper *_instance = nil;
     static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        _instance = [[GlassesSDKWrapper alloc] init];
-    });
+    dispatch_once(&onceToken, ^{ _instance = [[GlassesSDKWrapper alloc] init]; });
     return _instance;
 }
 
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _audioProcessingQueue = dispatch_queue_create("com.smartglasses.audio.processing", DISPATCH_QUEUE_SERIAL);
-        _audioBuffer = [NSMutableData data];
-        _isReceivingAudio = NO;
-        _isActive = NO;
-        _visionMode = GlassesVisionModeBlind;
+        _imageBuffer = [NSMutableData data];
+        _currentMode = TARSRequestModeChat;
+        _isBusy = NO;
+
+        NSString *savedLang = [[NSUserDefaults standardUserDefaults] stringForKey:kTranslateLangKey];
+        _translateToLang = savedLang.length > 0 ? savedLang : @"ru";
+
+        [TTSService shared].delegate = self;
+        [TARSHotwordDetector shared].delegate = self;
     }
     return self;
 }
@@ -50,172 +62,370 @@
 #pragma mark - Публичные методы
 
 - (void)setupSDK {
-    // Подписываемся на события SDK очков
     [QCSDKManager shareInstance].delegate = self;
-    self.isActive = YES;
-    NSLog(@"[GlassesSDKWrapper] SDK настроен и активен");
+
+    // Запрашиваем разрешения и запускаем hotword-детектор
+    [[TARSHotwordDetector shared] requestPermissionsWithCompletion:^(BOOL granted) {
+        if (granted) {
+            [[TARSHotwordDetector shared] startListening];
+            NSLog(@"[GlassesSDKWrapper] Hotword детектор запущен");
+        } else {
+            NSLog(@"[GlassesSDKWrapper] Нет разрешения на микрофон/речь — hotword недоступен");
+        }
+    }];
+
+    // Включаем wakeup на очках (дополнительный триггер)
+    [QCSDKCmdCreator setVoiceWakeup:YES finished:^(BOOL success, NSError *error, id result) {
+        NSLog(@"[GlassesSDKWrapper] VoiceWakeup на очках: %@", success ? @"включён" : @"ошибка");
+    }];
+
+    // Синхронизируем время на очках
+    [QCSDKCmdCreator setupDeviceDateTime:^(BOOL success, NSError *error) {
+        NSLog(@"[GlassesSDKWrapper] Синхронизация времени: %@", success ? @"ок" : @"ошибка");
+    }];
+
+    // Получаем JWT-токен по MAC-адресу очков
+    [QCSDKCmdCreator getDeviceMacAddressSuccess:^(NSString *macAddress) {
+        if (macAddress) {
+            [[GatewayService shared] authenticateDeviceId:macAddress
+                                               completion:^(NSString *token, NSError *error) {
+                if (token) {
+                    NSLog(@"[GlassesSDKWrapper] Авторизация прошла успешно");
+                } else {
+                    NSLog(@"[GlassesSDKWrapper] Ошибка авторизации: %@", error.localizedDescription);
+                }
+            }];
+        }
+    } fail:^{
+        NSLog(@"[GlassesSDKWrapper] Не удалось получить MAC-адрес очков");
+    }];
+
+    NSLog(@"[GlassesSDKWrapper] SDK активирован");
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidActivate)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidActivate];
+        });
+    }
 }
 
 - (void)teardownSDK {
-    // Снимаем делегат при отключении очков
+    [[TARSHotwordDetector shared] stopListening];
+    [[TTSService shared] stopSpeaking];
+    [[QCSDKManager shareInstance] stopAIChat];
+
     if ([QCSDKManager shareInstance].delegate == self) {
         [QCSDKManager shareInstance].delegate = nil;
     }
-    self.isActive = NO;
-    [self.audioBuffer setLength:0];
-    self.isReceivingAudio = NO;
+
+    [self.imageBuffer setLength:0];
+    self.isBusy = NO;
+
     NSLog(@"[GlassesSDKWrapper] SDK деактивирован");
-}
-
-- (void)stopAIChat {
-    [[QCSDKManager shareInstance] stopAIChat];
-    NSLog(@"[GlassesSDKWrapper] AI-чат остановлен");
-}
-
-- (void)convertOpusAudioToPCM:(NSData *)opusData
-                   completion:(void (^)(NSData * _Nullable pcmData, NSError * _Nullable error))completion {
-    // Конвертация Opus → PCM через временный файл с использованием QCSDKHelper
-    dispatch_async(self.audioProcessingQueue, ^{
-        if (!opusData || opusData.length == 0) {
-            NSError *error = [NSError errorWithDomain:@"GlassesSDKWrapper"
-                                                 code:-1
-                                             userInfo:@{NSLocalizedDescriptionKey: @"Пустые аудиоданные для конвертации"}];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (completion) completion(nil, error);
-            });
-            return;
-        }
-
-        // Создаём временные пути для файлов
-        NSString *tempDir = NSTemporaryDirectory();
-        NSString *inputPath = [tempDir stringByAppendingPathComponent:@"glasses_audio.opus"];
-        NSString *outputPath = [tempDir stringByAppendingPathComponent:@"glasses_audio.pcm"];
-
-        // Сохраняем Opus-данные во временный файл
-        BOOL saved = [opusData writeToFile:inputPath atomically:YES];
-        if (!saved) {
-            NSError *error = [NSError errorWithDomain:@"GlassesSDKWrapper"
-                                                 code:-2
-                                             userInfo:@{NSLocalizedDescriptionKey: @"Не удалось сохранить Opus-файл"}];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (completion) completion(nil, error);
-            });
-            return;
-        }
-
-        NSLog(@"[GlassesSDKWrapper] Начало конвертации Opus → PCM (%lu байт)", (unsigned long)opusData.length);
-
-        // Используем QCSDKHelper для конвертации через JLOpusDecoder
-        // QCSDKHelper является синглтоном из демо-проекта
-        // В рамках SmartGlasses-таргета конвертацию можно реализовать напрямую
-        // через JLOpusDecoder из фреймворка JLAudioUnitKit
-
-        // Заглушка: в продакшн-версии использовать JLOpusDecoder напрямую
-        NSData *pcmData = [NSData dataWithContentsOfFile:outputPath];
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidDeactivate)]) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (pcmData) {
-                if (completion) completion(pcmData, nil);
-            } else {
-                NSError *error = [NSError errorWithDomain:@"GlassesSDKWrapper"
-                                                     code:-3
-                                                 userInfo:@{NSLocalizedDescriptionKey: @"PCM-файл не найден после конвертации"}];
-                if (completion) completion(nil, error);
-            }
+            [self.delegate glassesSDKWrapperDidDeactivate];
         });
-    });
-}
-
-#pragma mark - QCSDKManagerDelegate
-
-/// Обновление уровня заряда батареи
-- (void)didUpdateBatteryLevel:(NSInteger)battery charging:(BOOL)charging {
-    NSLog(@"[GlassesSDKWrapper] Батарея: %ld%%, зарядка: %@", (long)battery, charging ? @"да" : @"нет");
-
-    if (self.delegate && [self.delegate respondsToSelector:@selector(glassesSDKWrapperDidUpdateBatteryLevel:isCharging:)]) {
-        [self.delegate glassesSDKWrapperDidUpdateBatteryLevel:battery isCharging:charging];
     }
 }
 
-/// Предупреждение о низком заряде
-- (void)didReceiveLowBatteryWarningWithLevel:(NSInteger)batteryLevel {
-    NSLog(@"[GlassesSDKWrapper] Низкий заряд батареи: %ld%%", (long)batteryLevel);
-
-    if (self.delegate && [self.delegate respondsToSelector:@selector(glassesSDKWrapperDidReceiveLowBatteryWarning:)]) {
-        [self.delegate glassesSDKWrapperDidReceiveLowBatteryWarning:batteryLevel];
+- (void)activateVoiceInput {
+    if (self.isBusy) {
+        NSLog(@"[GlassesSDKWrapper] Занят — игнорируем активацию");
+        return;
     }
+    NSLog(@"[GlassesSDKWrapper] Активация голосового ввода (режим: %ld)", (long)self.currentMode);
+    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeSpeechRecognition
+                           success:^{ NSLog(@"[GlassesSDKWrapper] Режим STT активирован"); }
+                              fail:^(NSInteger code) { NSLog(@"[GlassesSDKWrapper] Ошибка STT: %ld", (long)code); }];
 }
 
-/// Touch-жест на очках
+- (void)stopCurrentResponse {
+    [[TTSService shared] stopSpeaking];
+    [[QCSDKManager shareInstance] stopAIChat];
+    self.isBusy = NO;
+    [[TARSHotwordDetector shared] startListening];
+    NSLog(@"[GlassesSDKWrapper] Ответ остановлен");
+}
+
+#pragma mark - Обработка жестов (QCSDKManagerDelegate)
+
 - (void)didReceiveDeviceTouchEvent:(QCDeviceTouchAction)event {
-    NSLog(@"[GlassesSDKWrapper] Touch-событие от очков: %ld", (long)event);
+    NSLog(@"[GlassesSDKWrapper] Жест: %ld", (long)event);
 
-    // Создаём модель команды из SDK-события
-    GlassesCommand *command = [GlassesCommand commandFromSDKTouchAction:(NSInteger)event];
+    switch (event) {
+        case QCDeviceTouchActionSingleTap:
+            // Голосовой AI-чат
+            [self setMode:TARSRequestModeChat];
+            [self activateVoiceInput];
+            break;
 
-    if (self.delegate && [self.delegate respondsToSelector:@selector(glassesSDKWrapperDidReceiveGesture:)]) {
-        [self.delegate glassesSDKWrapperDidReceiveGesture:command];
+        case QCDeviceTouchActionDoubleTap:
+            // Сфотографировать + vision (blind mode)
+            [self setMode:TARSRequestModeVision];
+            self.pendingVisionMode = @"blind";
+            [self.imageBuffer setLength:0];
+            [QCSDKCmdCreator takeAIImageWithSharpnessLevel:QGAIImageSharpnessLevel3
+                                                   success:^{ NSLog(@"[GlassesSDKWrapper] Фото инициировано"); }
+                                                      fail:^(NSInteger code) {
+                NSLog(@"[GlassesSDKWrapper] Ошибка фото: %ld", (long)code);
+            }];
+            break;
+
+        case QCDeviceTouchActionTripleTap:
+            // Режим перевода
+            [self setMode:TARSRequestModeTranslate];
+            [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeTranslateStart
+                                   success:^{ NSLog(@"[GlassesSDKWrapper] Режим перевода запущен"); }
+                                      fail:^(NSInteger code) { NSLog(@"[GlassesSDKWrapper] Ошибка перевода: %ld", (long)code); }];
+            break;
+
+        case QCDeviceTouchActionLongPress:
+            // Голосовой поиск
+            [self setMode:TARSRequestModeWebSearch];
+            [self activateVoiceInput];
+            break;
+
+        case QCDeviceTouchActionForward:
+            // Повторить последний ответ или пропустить
+            NSLog(@"[GlassesSDKWrapper] Forward — нет реализации повтора");
+            break;
+
+        case QCDeviceTouchActionBackward:
+            // Стоп
+            [self stopCurrentResponse];
+            break;
+
+        case QCDeviceTouchActionWear:
+            // Очки надеты — проверить сервер, запустить hotword
+            [[GatewayService shared] getStatusWithCompletion:^(BOOL ok, NSString *version) {
+                NSLog(@"[GlassesSDKWrapper] Статус сервера: %@, версия: %@", ok ? @"ok" : @"недоступен", version ?: @"—");
+            }];
+            [[TARSHotwordDetector shared] startListening];
+            break;
+
+        case QCDeviceTouchActionRemove:
+            // Очки сняты — пауза
+            [[TARSHotwordDetector shared] stopListening];
+            [[TTSService shared] stopSpeaking];
+            break;
+
+        default:
+            break;
     }
 }
 
-/// Начало приёма голосовых данных
-- (void)willReceiveAIChatVoiceData {
-    NSLog(@"[GlassesSDKWrapper] Начало приёма голосовых данных от очков");
-    self.isReceivingAudio = YES;
-    [self.audioBuffer setLength:0];
-}
+#pragma mark - STT: получен текст от очков
 
-/// Приём PCM-данных голоса по частям
-- (void)didReceiveAIChatVoiceData:(NSData *)pcmData {
-    [self.audioBuffer appendData:pcmData];
-}
-
-/// Завершение приёма голосовых данных
-- (void)didFinishReceivingAIChatVoiceData {
-    NSLog(@"[GlassesSDKWrapper] Голосовые данные получены (%lu байт)", (unsigned long)self.audioBuffer.length);
-    self.isReceivingAudio = NO;
-
-    NSData *fullAudio = [self.audioBuffer copy];
-    [self.audioBuffer setLength:0];
-
-    if (self.delegate && [self.delegate respondsToSelector:@selector(glassesSDKWrapperDidReceiveAudioData:)]) {
-        [self.delegate glassesSDKWrapperDidReceiveAudioData:fullAudio];
-    }
-}
-
-/// Получение Opus-данных голоса (необработанные)
-- (void)didReceiveAIChatVoiceOpusData:(NSData *)opusData {
-    // Opus-данные: можно преобразовать в PCM или отправить напрямую на бэкенд
-    NSLog(@"[GlassesSDKWrapper] Получены Opus-данные (%lu байт)", (unsigned long)opusData.length);
-}
-
-/// AI-чат: получен текстовый ответ
 - (void)didReceiveAIChatTextMessage:(NSString *)message {
-    NSLog(@"[GlassesSDKWrapper] AI-текст от очков: %@", message);
+    NSLog(@"[GlassesSDKWrapper] STT текст: %@", message);
+    if (message.length == 0) return;
 
-    if (self.delegate && [self.delegate respondsToSelector:@selector(glassesSDKWrapperDidReceiveAITextMessage:)]) {
-        [self.delegate glassesSDKWrapperDidReceiveAITextMessage:message];
+    // Сигнал очкам: думаем
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:nil];
+    self.isBusy = YES;
+    [[TARSHotwordDetector shared] stopListening];
+
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidStartProcessing];
+        });
+    }
+
+    switch (self.currentMode) {
+        case TARSRequestModeTranslate:
+            [[GatewayService shared] translateText:message
+                                          fromLang:@"auto"
+                                            toLang:self.translateToLang
+                                        completion:^(NSString *translation, NSError *error) {
+                [self handleServerResponse:translation error:error];
+            }];
+            break;
+
+        case TARSRequestModeWebSearch:
+            [[GatewayService shared] sendChatText:message
+                                             mode:@"web_search"
+                                       completion:^(NSString *answer, NSError *error) {
+                [self handleServerResponse:answer error:error];
+            }];
+            break;
+
+        default: // TARSRequestModeChat
+            [[GatewayService shared] sendChatText:message
+                                             mode:@"chat"
+                                       completion:^(NSString *answer, NSError *error) {
+                [self handleServerResponse:answer error:error];
+            }];
+            break;
     }
 }
 
-/// Предупреждение о перегреве
-- (void)didReceiveDeviceTemperatureWarning:(NSInteger)temperature {
-    NSLog(@"[GlassesSDKWrapper] Предупреждение о температуре: %ld°", (long)temperature);
+#pragma mark - Vision: сборка JPEG из чанков
+
+- (void)willReceiveAIChatImageData {
+    [self.imageBuffer setLength:0];
+    NSLog(@"[GlassesSDKWrapper] Начало приёма изображения");
 }
 
-/// Предупреждение о нехватке памяти на устройстве
-- (void)didReceiveDeviceMemoryWarning {
-    NSLog(@"[GlassesSDKWrapper] Предупреждение о нехватке памяти на очках");
+- (void)didReceiveAIChatImageDataChunkAtIndex:(NSInteger)index
+                                   totalCount:(NSInteger)totalCount
+                                         data:(NSData *)data {
+    [self.imageBuffer appendData:data];
+
+    // Последний чанк — отправляем на сервер
+    if (index == totalCount - 1) {
+        NSLog(@"[GlassesSDKWrapper] Изображение собрано (%lu байт), отправляем", (unsigned long)self.imageBuffer.length);
+        NSData *jpeg = [self.imageBuffer copy];
+        [self.imageBuffer setLength:0];
+
+        self.isBusy = YES;
+        [[TARSHotwordDetector shared] stopListening];
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:nil];
+
+        if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self.delegate glassesSDKWrapperDidStartProcessing];
+            });
+        }
+
+        NSString *visionMode = self.pendingVisionMode ?: @"blind";
+        [[GatewayService shared] sendVisionImage:jpeg
+                                            mode:visionMode
+                                      completion:^(NSString *description, NSError *error) {
+            [self handleServerResponse:description error:error];
+        }];
+    }
 }
 
-/// Устройство отвязано
+- (void)didReceiveAIChatImageData:(NSData *)imageData {
+    // Fallback: если пришёл сразу весь файл (не чанками)
+    if (imageData.length > 0) {
+        NSLog(@"[GlassesSDKWrapper] Изображение (цельное, %lu байт)", (unsigned long)imageData.length);
+        self.isBusy = YES;
+        [[TARSHotwordDetector shared] stopListening];
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:nil];
+
+        [[GatewayService shared] sendVisionImage:imageData
+                                            mode:self.pendingVisionMode ?: @"blind"
+                                      completion:^(NSString *description, NSError *error) {
+            [self handleServerResponse:description error:error];
+        }];
+    }
+}
+
+#pragma mark - Прочие delegate события
+
+- (void)didUpdateBatteryLevel:(NSInteger)battery charging:(BOOL)charging {
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidUpdateBatteryLevel:isCharging:)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidUpdateBatteryLevel:battery isCharging:charging];
+        });
+    }
+}
+
+- (void)didReceiveLowBatteryWarningWithLevel:(NSInteger)batteryLevel {
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidReceiveLowBatteryWarning:)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidReceiveLowBatteryWarning:batteryLevel];
+        });
+    }
+}
+
+- (void)didStopAIChatReplyVoicePlayback {
+    // Пользователь прервал воспроизведение на очках
+    [[TTSService shared] stopSpeaking];
+}
+
 - (void)didReceiveDeviceUnbindEvent {
-    NSLog(@"[GlassesSDKWrapper] Очки отвязаны от аккаунта");
-
     NSError *error = [NSError errorWithDomain:@"GlassesSDKWrapper"
                                          code:1001
-                                     userInfo:@{NSLocalizedDescriptionKey: @"Очки были отвязаны от устройства"}];
-    if (self.delegate && [self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFailWithError:)]) {
-        [self.delegate glassesSDKWrapperDidFailWithError:error];
+                                     userInfo:@{NSLocalizedDescriptionKey: @"Очки отвязаны от устройства"}];
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFailWithError:)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidFailWithError:error];
+        });
+    }
+}
+
+- (void)didReceiveDeviceMemoryWarning {
+    NSLog(@"[GlassesSDKWrapper] Нехватка памяти на очках");
+}
+
+- (void)didReceiveDeviceTemperatureWarning:(NSInteger)temperature {
+    NSLog(@"[GlassesSDKWrapper] Температура очков: %ld°", (long)temperature);
+}
+
+#pragma mark - TARSHotwordDetectorDelegate
+
+- (void)hotwordDetected {
+    NSLog(@"[GlassesSDKWrapper] Hotword 'ТАРС' обнаружен");
+    [self setMode:TARSRequestModeChat];
+    [self activateVoiceInput];
+}
+
+#pragma mark - TTSServiceDelegate
+
+- (void)ttsServiceDidFinishSpeaking {
+    self.isBusy = NO;
+    // Возобновляем hotword после окончания ответа
+    [[TARSHotwordDetector shared] startListening];
+
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidFinishProcessing];
+        });
+    }
+}
+
+- (void)ttsServiceDidStopSpeaking {
+    self.isBusy = NO;
+    [[TARSHotwordDetector shared] startListening];
+
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidFinishProcessing];
+        });
+    }
+}
+
+#pragma mark - Приватные методы
+
+/// Обрабатывает ответ сервера — запускает TTS или сообщает об ошибке
+- (void)handleServerResponse:(nullable NSString *)text error:(nullable NSError *)error {
+    if (error || !text) {
+        NSLog(@"[GlassesSDKWrapper] Ошибка от сервера: %@", error.localizedDescription);
+        // Сигнал очкам: нет сети / ошибка
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeNoNet finished:nil];
+        self.isBusy = NO;
+        [[TARSHotwordDetector shared] startListening];
+
+        if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self.delegate glassesSDKWrapperDidFinishProcessing];
+            });
+        }
+        return;
+    }
+
+    NSLog(@"[GlassesSDKWrapper] Ответ: %@", [text substringToIndex:MIN(80, text.length)]);
+    // TTSService возьмёт управление и вызовет ttsServiceDidFinishSpeaking
+    [[TTSService shared] speakText:text];
+
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidFinishProcessing];
+        });
+    }
+}
+
+/// Устанавливает режим и уведомляет делегата
+- (void)setMode:(TARSRequestMode)mode {
+    if (_currentMode == mode) return;
+    _currentMode = mode;
+    NSLog(@"[GlassesSDKWrapper] Режим: %ld", (long)mode);
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidChangeMode:)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidChangeMode:mode];
+        });
     }
 }
 

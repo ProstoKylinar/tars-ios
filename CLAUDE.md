@@ -1,73 +1,226 @@
-# ios_app — Smart Glasses Companion App
+# ios_app — TARS Companion App (Smart Glasses)
 
-## Проект
-iOS-приложение-компаньон для смарт-очков. Очки сами по себе не имеют интернета —
-они соединяются с телефоном по Bluetooth, телефон передаёт данные на gateway-backend.
+## Что это
+iOS-приложение-компаньон для смарт-очков TARS. Является мостом:
+очки ↔ Bluetooth ↔ iOS ↔ HTTPS ↔ backend.
 
-## Архитектура потока данных
+## Ключевые факты о железе
+- **STT встроен в очки** — распознавание речи на борту, iOS получает уже готовый текст
+- **TTS делает iOS** — текст → PCM → очки через JLAudioUnitKit (16kHz, mono, Opus/PCM)
+- **Hotword "ТАРС"** — обнаруживается на iPhone через SFSpeechRecognizer (on-device, offline)
+- Камера очков → чанки JPEG через BT → iOS → base64 → сервер → описание → TTS
+
+## Hotword "ТАРС" — архитектура
+
+### Почему не через SDK очков
+`setVoiceWakeup:YES` включает wakeup очков, но слово зашито в прошивке производителя
+(не "ТАРС"). Менять прошивку нельзя. Поэтому hotword детектируется на iPhone.
+
+### Реализация: SFSpeechRecognizer (on-device)
 ```
-Очки (BT) → iOS App → gateway-backend (HTTPS) → ответ → iOS App → Очки (BT)
+Постоянно слушает iPhone mic (фоновый режим)
+    ↓
+SFSpeechRecognizer с recognitionTask (locale: ru-RU или en-US)
+    ↓
+Когда в тексте есть "ТАРС" / "TARS" / "TАRС" (fuzzy)
+    ↓
+[TARSHotwordDetector] уведомляет GlassesSDKWrapper
+    ↓
+Очки → QCOperatorDeviceModeSpeechRecognition → пользователь говорит запрос
+    ↓
+didReceiveAIChatTextMessage: → обработка
 ```
 
-## Стек
-- Язык: Objective-C (нативный, не менять на Swift без явного указания)
-- SDK очков: локально в папке `../SDK for glasses/` — читай документацию оттуда
-- Минимальная версия iOS: 15.0
-- Bluetooth: CoreBluetooth framework
-- Сеть: URLSession (без сторонних библиотек если не нужно)
+### Технические детали hotword
+- `SFSpeechRecognizer` с `SFSpeechAudioBufferRecognitionRequest`
+- `requiresOnDeviceRecognition = YES` — работает без интернета, не гоняет аудио в Apple
+- Сессия `AVAudioSession` в режиме `.record` + background mode "audio"
+- При обнаружении слова воспроизвести звуковой сигнал (короткий "дзинь") через `AudioServicesPlaySystemSound`
+- После активации — выключить hotword детектор на время запроса (чтобы не мешал)
+- После окончания ответа — снова включить
 
-## Возможности очков (из SDK)
-- **Аудио**: воспроизведение музыки, звонки, open-ear динамики
-- **Микрофон**: запись голоса, передача аудиопотока
-- **Камера**: фото и видео, передача кадров
-- **AI-распознавание**: встроенная обработка изображений на стороне очков
-- **Touch**: жесты на дужке (tap, swipe, hold)
+### Класс TARSHotwordDetector
+```objc
+// TARSHotwordDetector.h
+@protocol TARSHotwordDetectorDelegate <NSObject>
+- (void)hotwordDetected; // вызывается когда услышали "ТАРС"
+@end
 
-## Структура проекта (создать если нет)
+@interface TARSHotwordDetector : NSObject
+@property (nonatomic, weak) id<TARSHotwordDetectorDelegate> delegate;
+- (void)startListening;
+- (void)stopListening;
+@property (nonatomic, readonly) BOOL isListening;
+@end
+```
+
+## Маппинг жестов → действия
+
+| Жест (QCDeviceTouchAction) | Действие |
+|---------------------------|----------|
+| `QCDeviceTouchActionSingleTap` (0x06) | Голосовой чат (SpeechRecognition mode) |
+| `QCDeviceTouchActionDoubleTap` (0x07) | Сфотографировать + Vision (blind mode) |
+| `QCDeviceTouchActionTripleTap` (0x08) | Режим перевода (TranslateStart) |
+| `QCDeviceTouchActionLongPress` (0x05) | Голосовой поиск (web_search mode) |
+| `QCDeviceTouchActionForward` (0x03) | Повторить последний ответ TTS |
+| `QCDeviceTouchActionBackward` (0x04) | Стоп / отмена (stopAIChat + stopSpeaking) |
+| `QCDeviceTouchActionWear` (0x01) | Подключение: проверить статус сервера, начать TARSHotwordDetector |
+| `QCDeviceTouchActionRemove` (0x02) | Снял очки: пауза всех активных запросов, остановить hotword |
+
+## Реальный поток для каждого режима
+
+### Голосовой чат (SingleTap или hotword "ТАРС")
+```
+[iOS] setAISpeekModel: ThinkingStart (очки показывают "думаю")
+[iOS] setDeviceMode: SpeechRecognition → очки начинают STT
+[Очки→iOS] didReceiveAIChatTextMessage:(text)
+[iOS] POST /api/v1/chat {"text": text, "mode": "chat"}
+[Сервер→iOS] {"ok": true, "text": "Ответ без markdown..."}
+[iOS] setAISpeekModel: Start (очки показывают "говорю")
+[iOS] TTSService speakText: → JLAudioUnitPlayer PCM поток → очки
+[iOS] setAISpeekModel: Stop
+[iOS] снова startListening в TARSHotwordDetector
+```
+
+### Vision / Камера (DoubleTap)
+```
+[iOS] takeAIImageWithSharpnessLevel: QGAIImageSharpnessLevel3
+[Очки→iOS] didReceiveAIChatImageDataChunkAtIndex:totalCount:data: (накапливать в NSMutableData)
+[iOS] когда index == totalCount-1 → POST /api/v1/vision {"image": base64, "mode": "blind"}
+[Сервер→iOS] {"ok": true, "text": "Перед вами..."}
+[iOS] TTSService speakText:
+```
+
+### Перевод (TripleTap)
+```
+[iOS] setDeviceMode: TranslateStart
+[Очки→iOS] didReceiveAIChatTextMessage:(originalText)
+[iOS] определить язык оригинала (NSLinguisticTagger или спросить пользователя в настройках)
+[iOS] POST /api/v1/translate {"text": originalText, "from_lang": "auto", "to_lang": "ru"}
+[Сервер→iOS] {"ok": true, "text": "перевод..."}
+[iOS] TTSService speakText:
+[iOS] setDeviceMode: TranslateStop
+```
+
+### Веб-поиск (LongPress)
+```
+Аналогично чату, но POST /api/v1/chat с mode="web_search"
+```
+
+## TTS на очках — как это работает
+
+### Схема
+```
+NSString (ответ сервера)
+    ↓ AVSpeechSynthesizer (синтезирует голос в PCM буфер)
+    ↓ AVAudioPCMBuffer → NSData (16kHz, 16-bit, mono)
+    ↓ JLAudioUnitPlayer initWithPCMFormat: + appendPCMData:
+    ↓ Очки воспроизводят
+```
+
+### TTSService — ключевые детали
+```objc
+// Формат для JLAudioUnitPlayer (должен совпадать с JLOpusFormat.defaultFormats)
+AudioStreamBasicDescription format = {
+    .mSampleRate       = 16000,
+    .mFormatID         = kAudioFormatLinearPCM,
+    .mFormatFlags      = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+    .mBitsPerChannel   = 16,
+    .mChannelsPerFrame = 1,
+    .mBytesPerFrame    = 2,
+    .mFramesPerPacket  = 1,
+    .mBytesPerPacket   = 2,
+};
+
+// Синтез через AVSpeechSynthesizer с записью PCM
+// Затем appendPCMData: в JLAudioUnitPlayer (PCM streaming mode)
+```
+
+## Структура проекта
 ```
 ios_app/
 ├── SmartGlasses/
-│   ├── AppDelegate.m
-│   ├── SceneDelegate.m
+│   ├── AppDelegate.h / .m
+│   ├── SceneDelegate.h / .m
 │   ├── Services/
-│   │   ├── BluetoothManager.m   # соединение с очками
-│   │   ├── GatewayService.m     # запросы на бэкенд
-│   │   └── GlassesSDKWrapper.m  # обёртка над SDK очков
+│   │   ├── BluetoothManager.h/.m       # CBCentralManager + QCSDK подключение
+│   │   ├── GatewayService.h/.m         # HTTP к backend (URLSession + JWT)
+│   │   ├── GlassesSDKWrapper.h/.m      # QCSDKManagerDelegate, маппинг жестов
+│   │   ├── TTSService.h/.m             # AVSpeechSynthesizer → JLAudioUnitPlayer
+│   │   └── TARSHotwordDetector.h/.m    # SFSpeechRecognizer, on-device "ТАРС"
 │   ├── ViewControllers/
-│   │   ├── MainViewController.m
-│   │   ├── CameraViewController.m
-│   │   └── SettingsViewController.m
+│   │   ├── MainViewController.h/.m     # UI: статус BT + сервера, только отображение
+│   │   └── SettingsViewController.h/.m # URL сервера, язык TTS, язык перевода
 │   └── Models/
-├── SmartGlasses.xcodeproj
+│       ├── GlassesCommand.h/.m         # QCDeviceTouchAction → строки/действия
+│       └── GatewayResponse.h/.m        # парсинг ApiResponse JSON
+├── QCSDKDemo/              # ТОЛЬКО ЧИТАТЬ
+├── QCSDKDemo.xcodeproj/    # ТОЛЬКО ЧИТАТЬ
+├── SDK/                    # ТОЛЬКО ЧИТАТЬ
 └── README.md
 ```
 
-## API бэкенда (gateway-backend)
-- Base URL (dev): `http://localhost:8000`
-- Base URL (prod): задаётся через environment variable `GATEWAY_URL`
-- Авторизация: Bearer token в заголовке
-- Основные эндпоинты (согласуй с gateway-backend репозиторием):
-  - `POST /api/v1/audio` — отправка аудио
-  - `POST /api/v1/image` — отправка кадра с камеры
-  - `POST /api/v1/command` — команда с touch-жеста
-  - `GET /api/v1/status` — состояние соединения
+## GatewayService — HTTP к серверу
+
+```objc
+@interface GatewayService : NSObject
+
+// Аутентификация по MAC-адресу очков
+- (void)authenticateDeviceId:(NSString *)deviceId
+                  completion:(void(^)(NSString *token, NSError *error))completion;
+
+// Проверка сервера (при подключении очков)
+- (void)getStatusWithCompletion:(void(^)(BOOL ok, NSString *version))completion;
+
+// AI чат — mode: "chat" или "web_search"
+- (void)sendChatText:(NSString *)text
+                mode:(NSString *)mode
+            language:(NSString *)lang
+          completion:(void(^)(NSString *answer, NSError *error))completion;
+
+// Анализ изображения — mode: "blind" или "general"
+- (void)sendVisionImage:(NSData *)imageJPEG
+                   mode:(NSString *)mode
+             completion:(void(^)(NSString *description, NSError *error))completion;
+
+// Перевод текста
+- (void)translateText:(NSString *)text
+             fromLang:(NSString *)fromLang
+               toLang:(NSString *)toLang
+           completion:(void(^)(NSString *translation, NSError *error))completion;
+@end
+```
+
+### Авторизация
+- JWT-токен хранится в `NSUserDefaults` + Keychain (по device_id)
+- Передаётся как `Authorization: Bearer <token>` во всех запросах кроме `/auth/token`
+- При 401 — повторно запрашивает токен и ретраит
+
+## Info.plist ключи
+```xml
+<key>GatewayBaseURL</key>       → http://localhost:8000 (dev)
+<key>TARSDefaultLanguage</key>  → ru
+<key>TARSTranslateTo</key>      → ru
+```
+
+## Разрешения (NSUsageDescription в Info.plist)
+```
+NSMicrophoneUsageDescription → "ТАРС использует микрофон для распознавания голоса"
+NSSpeechRecognitionUsageDescription → "ТАРС слушает команду активации"
+NSBluetoothAlwaysUsageDescription   → "ТАРС подключается к очкам по Bluetooth"
+```
 
 ## Правила
-- Не хардкодить URL и токены — только через Info.plist или env
-- Весь SDK очков использовать через GlassesSDKWrapper (не напрямую в VC)
-- Каждый сервис — отдельный файл
+- **Язык**: Objective-C (не менять на Swift без явного указания)
 - Комментарии на русском языке
-- Перед любым изменением существующего файла — прочитай его полностью
+- Вся логика SDK — только через GlassesSDKWrapper
+- ViewControllers — только UI
+- TARSHotwordDetector выключается на время запроса, включается после ответа
+- URL и токены — только через Info.plist / Keychain, не хардкодить
+- Перед изменением существующего файла — прочитай его полностью
+- Не трогать: QCSDKDemo/, QCSDKDemo.xcodeproj/, SDK/
 
-## Что НЕ трогать
-- Папку `../SDK for glasses/` — только читать
-- Настройки подписи и provisioning profile в xcodeproj
-
-## Команды
-```bash
-# сборка через командную строку
-xcodebuild -project SmartGlasses.xcodeproj -scheme SmartGlasses -sdk iphonesimulator build
-
-# тесты
-xcodebuild test -project SmartGlasses.xcodeproj -scheme SmartGlasses -sdk iphonesimulator
-```
+## Что НЕ делает iOS-приложение
+- **Не отправляет аудио** на сервер (очки делают STT)
+- **Не обрабатывает markdown** в ответах (сервер возвращает чистый текст)
+- Не содержит бизнес-логику в ViewControllers

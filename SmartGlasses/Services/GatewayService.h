@@ -2,76 +2,67 @@
 //  GatewayService.h
 //  SmartGlasses
 //
-//  Сервис для взаимодействия с gateway-backend.
-//  Реализует все эндпоинты API через URLSession без сторонних зависимостей.
-//
-//  Base URL берётся из Info.plist (ключ GatewayBaseURL) или используется дефолтный.
+//  HTTP-клиент к TARS Gateway (gateway-backend).
+//  Все запросы — через URLSession без сторонних библиотек.
+//  Base URL: Info.plist[GatewayBaseURL] или http://localhost:8000
 //
 
 #import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Base URL для gateway-backend (дефолт для разработки)
-#define kGatewayBaseURL @"http://localhost:8000"
-
-/// Сервис для работы с gateway-backend API
 @interface GatewayService : NSObject
 
-/// JWT-токен авторизации (устанавливается после authenticate)
+/// JWT-токен (устанавливается после authenticateDeviceId:)
 @property (nonatomic, copy, nullable) NSString *authToken;
 
-/// Base URL сервера (берётся из Info.plist или kGatewayBaseURL)
+/// Base URL сервера (из Info.plist или дефолт)
 @property (nonatomic, copy, readonly) NSString *baseURL;
 
-/// Единственный экземпляр синглтона
+/// Синглтон
 + (instancetype)shared;
 
 #pragma mark - Статус
 
-/// Проверка доступности сервера
-/// @param completion Блок с результатом: ok — сервер отвечает, version — версия сервера
+/// Проверка доступности сервера (GET /api/v1/status)
+/// Вызывать при надевании очков (Wear event)
 - (void)getStatusWithCompletion:(void (^)(BOOL ok, NSString * _Nullable version))completion;
 
 #pragma mark - Авторизация
 
-/// Аутентификация устройства по device_id
-/// Сохраняет полученный токен в authToken
-/// @param deviceId Уникальный идентификатор устройства
-/// @param completion Блок с токеном или ошибкой
+/// Получить JWT-токен по MAC-адресу очков (POST /api/v1/auth/token)
+/// Токен сохраняется в authToken и NSUserDefaults
+/// @param deviceId MAC-адрес очков ("AA:BB:CC:DD:EE:FF")
 - (void)authenticateDeviceId:(NSString *)deviceId
                   completion:(void (^)(NSString * _Nullable token, NSError * _Nullable error))completion;
 
-#pragma mark - Отправка данных
+#pragma mark - AI запросы
 
-/// Отправка аудиозаписи на сервер
-/// POST /api/v1/audio — body: {"audio_data": "base64", "duration_ms": N}
-/// @param audioData Аудиоданные (будут base64-кодированы)
-/// @param duration Длительность в миллисекундах
-/// @param completion Блок с ответом сервера или ошибкой
-- (void)sendAudioData:(NSData *)audioData
-           durationMs:(NSInteger)duration
-           completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
+/// AI-чат: отправить текст от STT очков (POST /api/v1/chat)
+/// @param text  Текст распознанный очками (от didReceiveAIChatTextMessage:)
+/// @param mode  "chat" — прямой ответ LLM | "web_search" — поиск + LLM
+/// @param completion Чистый текст ответа для TTSService
+- (void)sendChatText:(NSString *)text
+                mode:(NSString *)mode
+          completion:(void (^)(NSString * _Nullable answer, NSError * _Nullable error))completion;
 
-/// Отправка изображения с камеры на сервер
-/// POST /api/v1/image — body: {"image_data": "base64", "width": N, "height": N}
-/// @param imageData Данные изображения (будут base64-кодированы)
-/// @param width Ширина изображения в пикселях
-/// @param height Высота изображения в пикселях
-/// @param completion Блок с ответом сервера или ошибкой
-- (void)sendImageData:(NSData *)imageData
-                width:(NSInteger)width
-               height:(NSInteger)height
-           completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
+/// Vision: отправить JPEG-кадр с камеры очков (POST /api/v1/vision)
+/// @param imageJPEG Собранный JPEG из чанков didReceiveAIChatImageDataChunkAtIndex:
+/// @param mode      "blind" — навигация | "general" — общее описание
+/// @param completion Текстовое описание для TTSService
+- (void)sendVisionImage:(NSData *)imageJPEG
+                   mode:(NSString *)mode
+             completion:(void (^)(NSString * _Nullable description, NSError * _Nullable error))completion;
 
-/// Отправка команды жеста на сервер
-/// POST /api/v1/command — body: {"gesture": "tap", "metadata": {}}
-/// @param gesture Строка жеста: "tap", "swipe_left", "swipe_right", "hold"
-/// @param metadata Дополнительные метаданные жеста
-/// @param completion Блок с ответом сервера или ошибкой
-- (void)sendCommand:(NSString *)gesture
-           metadata:(NSDictionary *)metadata
-         completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
+/// Перевод: распознанный текст → перевод (POST /api/v1/translate)
+/// @param text     Исходный текст от STT очков
+/// @param fromLang Язык оригинала ("auto" — определить автоматически)
+/// @param toLang   Язык перевода (из SettingsViewController, дефолт "ru")
+/// @param completion Переведённый текст для TTSService
+- (void)translateText:(NSString *)text
+             fromLang:(NSString *)fromLang
+               toLang:(NSString *)toLang
+           completion:(void (^)(NSString * _Nullable translation, NSError * _Nullable error))completion;
 
 @end
 

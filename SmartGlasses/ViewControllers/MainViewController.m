@@ -2,48 +2,37 @@
 //  MainViewController.m
 //  SmartGlasses
 //
-//  Реализация главного экрана приложения.
-//  Отображает статус Bluetooth-соединения с очками и доступности backend.
-//  Не содержит бизнес-логику — только UI и делегирование сервисам.
+//  Главный экран TARS. Только UI — никакой бизнес-логики.
+//  Вся обработка очков и сервера — в GlassesSDKWrapper.
 //
 
 #import "MainViewController.h"
-#import "GlassesCommand.h"
-#import "GatewayResponse.h"
 #import "SettingsViewController.h"
+
+/// Названия режимов для отображения в UI
+static NSString *modeTitle(TARSRequestMode mode) {
+    switch (mode) {
+        case TARSRequestModeChat:       return @"Чат";
+        case TARSRequestModeWebSearch:  return @"Поиск";
+        case TARSRequestModeTranslate:  return @"Перевод";
+        case TARSRequestModeVision:     return @"Камера";
+    }
+}
 
 @interface MainViewController () <BluetoothManagerDelegate, GlassesSDKWrapperDelegate>
 
-// --- UI-элементы ---
-
-/// Метка статуса Bluetooth-соединения с очками
-@property (nonatomic, strong) UILabel *bluetoothStatusLabel;
-
-/// Метка статуса соединения с backend
-@property (nonatomic, strong) UILabel *serverStatusLabel;
-
-/// Метка с именем подключённых очков
+// UI
+@property (nonatomic, strong) UILabel *glassesStatusLabel;
 @property (nonatomic, strong) UILabel *deviceNameLabel;
-
-/// Метка версии backend
-@property (nonatomic, strong) UILabel *serverVersionLabel;
-
-/// Кнопка подключения/отключения очков
+@property (nonatomic, strong) UILabel *serverStatusLabel;
+@property (nonatomic, strong) UILabel *modeLabel;
+@property (nonatomic, strong) UILabel *batteryLabel;
 @property (nonatomic, strong) UIButton *connectButton;
-
-/// Кнопка проверки доступности сервера
-@property (nonatomic, strong) UIButton *testServerButton;
-
-/// Кнопка перехода в настройки
+@property (nonatomic, strong) UIButton *serverButton;
 @property (nonatomic, strong) UIButton *settingsButton;
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
 
-/// Индикатор активности для асинхронных операций
-@property (nonatomic, strong) UIActivityIndicatorView *activityIndicator;
-
-/// Контейнер для статусных блоков
-@property (nonatomic, strong) UIStackView *statusStackView;
-
-/// YES — идёт сканирование/подключение BT
+// Состояние
 @property (nonatomic, assign) BOOL isConnecting;
 
 @end
@@ -54,432 +43,325 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-
-    self.title = @"Smart Glasses";
+    self.title = @"TARS";
     self.view.backgroundColor = [UIColor systemBackgroundColor];
 
-    // Настраиваем сервисы по умолчанию если не были инжектированы
-    if (!self.bluetoothManager) {
-        self.bluetoothManager = [BluetoothManager shared];
-    }
-    if (!self.gatewayService) {
-        self.gatewayService = [GatewayService shared];
-    }
-    if (!self.glassesWrapper) {
-        self.glassesWrapper = [GlassesSDKWrapper shared];
-    }
+    // Берём синглтоны если не инжектированы
+    if (!self.bluetoothManager) self.bluetoothManager = [BluetoothManager shared];
+    if (!self.gatewayService)   self.gatewayService   = [GatewayService shared];
+    if (!self.glassesWrapper)   self.glassesWrapper   = [GlassesSDKWrapper shared];
 
-    // Подписываемся на события
     self.bluetoothManager.delegate = self;
-    self.glassesWrapper.delegate = self;
+    self.glassesWrapper.delegate   = self;
 
-    [self setupUI];
-    [self updateUIForConnectionState:BluetoothConnectionStateDisconnected];
+    [self buildUI];
 }
 
-#pragma mark - Настройка интерфейса
+#pragma mark - Построение UI
 
-- (void)setupUI {
-    // Создаём основной scroll view для поддержки разных размеров экрана
-    UIScrollView *scrollView = [[UIScrollView alloc] init];
-    scrollView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:scrollView];
+- (void)buildUI {
+    // ── Карточка очков ────────────────────────────────────────────────────────
+    UIView *glassesCard = [self card];
+    [self.view addSubview:glassesCard];
 
-    UIView *contentView = [[UIView alloc] init];
-    contentView.translatesAutoresizingMaskIntoConstraints = NO;
-    [scrollView addSubview:contentView];
-
-    // --- Блок статуса очков ---
-    UIView *glassesCard = [self makeStatusCardWithTitle:@"Очки"];
-    [contentView addSubview:glassesCard];
-
-    self.bluetoothStatusLabel = [self makeLabelWithText:@"Не подключено" style:UIFontTextStyleBody];
-    self.bluetoothStatusLabel.textColor = [UIColor systemRedColor];
-    [glassesCard addSubview:self.bluetoothStatusLabel];
-
-    self.deviceNameLabel = [self makeLabelWithText:@"—" style:UIFontTextStyleCaption1];
+    UILabel *glassesTitle = [self label:@"Очки" style:UIFontTextStyleHeadline];
+    self.glassesStatusLabel = [self label:@"Не подключены" style:UIFontTextStyleBody];
+    self.glassesStatusLabel.textColor = [UIColor systemRedColor];
+    self.deviceNameLabel = [self label:@"—" style:UIFontTextStyleCaption1];
     self.deviceNameLabel.textColor = [UIColor secondaryLabelColor];
+    self.batteryLabel = [self label:@"" style:UIFontTextStyleCaption2];
+    self.batteryLabel.textColor = [UIColor secondaryLabelColor];
+
+    [glassesCard addSubview:glassesTitle];
+    [glassesCard addSubview:self.glassesStatusLabel];
     [glassesCard addSubview:self.deviceNameLabel];
+    [glassesCard addSubview:self.batteryLabel];
 
-    // --- Блок статуса сервера ---
-    UIView *serverCard = [self makeStatusCardWithTitle:@"Gateway Backend"];
-    [contentView addSubview:serverCard];
+    // ── Карточка сервера ──────────────────────────────────────────────────────
+    UIView *serverCard = [self card];
+    [self.view addSubview:serverCard];
 
-    self.serverStatusLabel = [self makeLabelWithText:@"Неизвестно" style:UIFontTextStyleBody];
+    UILabel *serverTitle = [self label:@"Сервер" style:UIFontTextStyleHeadline];
+    self.serverStatusLabel = [self label:@"Неизвестно" style:UIFontTextStyleBody];
     self.serverStatusLabel.textColor = [UIColor systemOrangeColor];
+    self.modeLabel = [self label:@"Режим: Чат" style:UIFontTextStyleCaption1];
+    self.modeLabel.textColor = [UIColor secondaryLabelColor];
+
+    [serverCard addSubview:serverTitle];
     [serverCard addSubview:self.serverStatusLabel];
+    [serverCard addSubview:self.modeLabel];
 
-    self.serverVersionLabel = [self makeLabelWithText:@"v—" style:UIFontTextStyleCaption1];
-    self.serverVersionLabel.textColor = [UIColor secondaryLabelColor];
-    [serverCard addSubview:self.serverVersionLabel];
+    // ── Кнопки ────────────────────────────────────────────────────────────────
+    self.connectButton = [self buttonTitle:@"Подключить очки" action:@selector(connectTapped) filled:YES];
+    self.serverButton  = [self buttonTitle:@"Проверить сервер" action:@selector(serverTapped) filled:NO];
+    self.settingsButton = [self buttonTitle:@"Настройки" action:@selector(settingsTapped) filled:NO];
 
-    // --- Кнопки управления ---
-    self.connectButton = [self makeButtonWithTitle:@"Подключить очки"
-                                             style:UIButtonConfigurationStyleFilled
-                                            action:@selector(connectButtonTapped)];
+    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
+    self.spinner.hidesWhenStopped = YES;
 
-    self.testServerButton = [self makeButtonWithTitle:@"Проверить сервер"
-                                               style:UIButtonConfigurationStyleBordered
-                                              action:@selector(testServerButtonTapped)];
+    [self.view addSubview:self.connectButton];
+    [self.view addSubview:self.serverButton];
+    [self.view addSubview:self.settingsButton];
+    [self.view addSubview:self.spinner];
 
-    self.settingsButton = [self makeButtonWithTitle:@"Настройки"
-                                             style:UIButtonConfigurationStyleBordered
-                                            action:@selector(settingsButtonTapped)];
+    // ── Constraints ───────────────────────────────────────────────────────────
+    CGFloat m = 20, bh = 50, ch = 100;
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
 
-    // --- Индикатор активности ---
-    self.activityIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    self.activityIndicator.translatesAutoresizingMaskIntoConstraints = NO;
-    self.activityIndicator.hidesWhenStopped = YES;
-    [contentView addSubview:self.activityIndicator];
-
-    // Добавляем кнопки в контейнер
-    self.statusStackView = [[UIStackView alloc] initWithArrangedSubviews:@[
-        self.connectButton,
-        self.testServerButton,
-        self.settingsButton
-    ]];
-    self.statusStackView.axis = UILayoutConstraintAxisVertical;
-    self.statusStackView.spacing = 12.0;
-    self.statusStackView.distribution = UIStackViewDistributionFillEqually;
-    self.statusStackView.translatesAutoresizingMaskIntoConstraints = NO;
-    [contentView addSubview:self.statusStackView];
-
-    // --- Настройка constraints ---
-    CGFloat margin = 20.0;
-    CGFloat cardHeight = 90.0;
+    for (UIView *v in @[glassesCard, serverCard,
+                        glassesTitle, self.glassesStatusLabel, self.deviceNameLabel, self.batteryLabel,
+                        serverTitle, self.serverStatusLabel, self.modeLabel]) {
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+    }
 
     [NSLayoutConstraint activateConstraints:@[
-        // ScrollView
-        [scrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [scrollView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
-
-        // ContentView
-        [contentView.topAnchor constraintEqualToAnchor:scrollView.topAnchor],
-        [contentView.leadingAnchor constraintEqualToAnchor:scrollView.leadingAnchor],
-        [contentView.trailingAnchor constraintEqualToAnchor:scrollView.trailingAnchor],
-        [contentView.bottomAnchor constraintEqualToAnchor:scrollView.bottomAnchor],
-        [contentView.widthAnchor constraintEqualToAnchor:scrollView.widthAnchor],
-
         // Карточка очков
-        [glassesCard.topAnchor constraintEqualToAnchor:contentView.topAnchor constant:margin],
-        [glassesCard.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:margin],
-        [glassesCard.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-margin],
-        [glassesCard.heightAnchor constraintEqualToConstant:cardHeight],
+        [glassesCard.topAnchor constraintEqualToAnchor:safe.topAnchor constant:m],
+        [glassesCard.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [glassesCard.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [glassesCard.heightAnchor constraintEqualToConstant:ch],
 
-        // Лейблы внутри карточки очков
-        [self.bluetoothStatusLabel.topAnchor constraintEqualToAnchor:glassesCard.topAnchor constant:12],
-        [self.bluetoothStatusLabel.leadingAnchor constraintEqualToAnchor:glassesCard.leadingAnchor constant:16],
-        [self.bluetoothStatusLabel.trailingAnchor constraintEqualToAnchor:glassesCard.trailingAnchor constant:-16],
-
-        [self.deviceNameLabel.topAnchor constraintEqualToAnchor:self.bluetoothStatusLabel.bottomAnchor constant:4],
+        [glassesTitle.topAnchor constraintEqualToAnchor:glassesCard.topAnchor constant:12],
+        [glassesTitle.leadingAnchor constraintEqualToAnchor:glassesCard.leadingAnchor constant:16],
+        [self.glassesStatusLabel.topAnchor constraintEqualToAnchor:glassesTitle.bottomAnchor constant:6],
+        [self.glassesStatusLabel.leadingAnchor constraintEqualToAnchor:glassesCard.leadingAnchor constant:16],
+        [self.deviceNameLabel.topAnchor constraintEqualToAnchor:self.glassesStatusLabel.bottomAnchor constant:2],
         [self.deviceNameLabel.leadingAnchor constraintEqualToAnchor:glassesCard.leadingAnchor constant:16],
-        [self.deviceNameLabel.trailingAnchor constraintEqualToAnchor:glassesCard.trailingAnchor constant:-16],
+        [self.batteryLabel.centerYAnchor constraintEqualToAnchor:glassesTitle.centerYAnchor],
+        [self.batteryLabel.trailingAnchor constraintEqualToAnchor:glassesCard.trailingAnchor constant:-16],
 
         // Карточка сервера
         [serverCard.topAnchor constraintEqualToAnchor:glassesCard.bottomAnchor constant:12],
-        [serverCard.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:margin],
-        [serverCard.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-margin],
-        [serverCard.heightAnchor constraintEqualToConstant:cardHeight],
+        [serverCard.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [serverCard.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [serverCard.heightAnchor constraintEqualToConstant:ch],
 
-        // Лейблы внутри карточки сервера
-        [self.serverStatusLabel.topAnchor constraintEqualToAnchor:serverCard.topAnchor constant:12],
+        [serverTitle.topAnchor constraintEqualToAnchor:serverCard.topAnchor constant:12],
+        [serverTitle.leadingAnchor constraintEqualToAnchor:serverCard.leadingAnchor constant:16],
+        [self.serverStatusLabel.topAnchor constraintEqualToAnchor:serverTitle.bottomAnchor constant:6],
         [self.serverStatusLabel.leadingAnchor constraintEqualToAnchor:serverCard.leadingAnchor constant:16],
-        [self.serverStatusLabel.trailingAnchor constraintEqualToAnchor:serverCard.trailingAnchor constant:-16],
+        [self.modeLabel.topAnchor constraintEqualToAnchor:self.serverStatusLabel.bottomAnchor constant:2],
+        [self.modeLabel.leadingAnchor constraintEqualToAnchor:serverCard.leadingAnchor constant:16],
 
-        [self.serverVersionLabel.topAnchor constraintEqualToAnchor:self.serverStatusLabel.bottomAnchor constant:4],
-        [self.serverVersionLabel.leadingAnchor constraintEqualToAnchor:serverCard.leadingAnchor constant:16],
-        [self.serverVersionLabel.trailingAnchor constraintEqualToAnchor:serverCard.trailingAnchor constant:-16],
-
-        // Индикатор активности
-        [self.activityIndicator.topAnchor constraintEqualToAnchor:serverCard.bottomAnchor constant:20],
-        [self.activityIndicator.centerXAnchor constraintEqualToAnchor:contentView.centerXAnchor],
+        // Спиннер
+        [self.spinner.topAnchor constraintEqualToAnchor:serverCard.bottomAnchor constant:16],
+        [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
 
         // Кнопки
-        [self.statusStackView.topAnchor constraintEqualToAnchor:self.activityIndicator.bottomAnchor constant:20],
-        [self.statusStackView.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:margin],
-        [self.statusStackView.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-margin],
-        [self.statusStackView.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-margin],
+        [self.connectButton.topAnchor constraintEqualToAnchor:self.spinner.bottomAnchor constant:16],
+        [self.connectButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [self.connectButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [self.connectButton.heightAnchor constraintEqualToConstant:bh],
+
+        [self.serverButton.topAnchor constraintEqualToAnchor:self.connectButton.bottomAnchor constant:12],
+        [self.serverButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [self.serverButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [self.serverButton.heightAnchor constraintEqualToConstant:bh],
+
+        [self.settingsButton.topAnchor constraintEqualToAnchor:self.serverButton.bottomAnchor constant:12],
+        [self.settingsButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [self.settingsButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [self.settingsButton.heightAnchor constraintEqualToConstant:bh],
     ]];
-}
-
-/// Создаёт карточку-контейнер для статусной информации
-- (UIView *)makeStatusCardWithTitle:(NSString *)title {
-    UIView *card = [[UIView alloc] init];
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = [UIColor secondarySystemBackgroundColor];
-    card.layer.cornerRadius = 12.0;
-    card.layer.masksToBounds = YES;
-
-    // Заголовок карточки
-    UILabel *titleLabel = [self makeLabelWithText:title style:UIFontTextStyleHeadline];
-    titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:titleLabel];
-
-    // Горизонтальная линия-разделитель
-    UIView *separator = [[UIView alloc] init];
-    separator.translatesAutoresizingMaskIntoConstraints = NO;
-    separator.backgroundColor = [UIColor separatorColor];
-    [card addSubview:separator];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [titleLabel.topAnchor constraintEqualToAnchor:card.topAnchor constant:8],
-        [titleLabel.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [titleLabel.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-
-        [separator.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:8],
-        [separator.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [separator.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
-        [separator.heightAnchor constraintEqualToConstant:0.5],
-    ]];
-
-    return card;
-}
-
-/// Создаёт UILabel с заданным текстом и стилем
-- (UILabel *)makeLabelWithText:(NSString *)text style:(UIFontTextStyle)style {
-    UILabel *label = [[UILabel alloc] init];
-    label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.text = text;
-    label.font = [UIFont preferredFontForTextStyle:style];
-    label.adjustsFontForContentSizeCategory = YES;
-    label.numberOfLines = 1;
-    return label;
-}
-
-/// Создаёт UIButton с заданным стилем и действием
-- (UIButton *)makeButtonWithTitle:(NSString *)title
-                            style:(UIButtonConfigurationStyle)style
-                           action:(SEL)action {
-    UIButton *button;
-
-    if (@available(iOS 15.0, *)) {
-        UIButtonConfiguration *config = [UIButtonConfiguration configurationWithStyle:style];
-        config.title = title;
-        button = [UIButton buttonWithConfiguration:config primaryAction:nil];
-    } else {
-        button = [UIButton buttonWithType:UIButtonTypeSystem];
-        [button setTitle:title forState:UIControlStateNormal];
-    }
-
-    button.translatesAutoresizingMaskIntoConstraints = NO;
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [button.heightAnchor constraintEqualToConstant:50.0].active = YES;
-
-    return button;
-}
-
-#pragma mark - Обновление UI
-
-/// Обновляет UI в соответствии с текущим состоянием Bluetooth-соединения
-- (void)updateUIForConnectionState:(BluetoothConnectionState)state {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        switch (state) {
-            case BluetoothConnectionStateDisconnected:
-                self.bluetoothStatusLabel.text = @"Не подключено";
-                self.bluetoothStatusLabel.textColor = [UIColor systemRedColor];
-                self.deviceNameLabel.text = @"—";
-                [self.connectButton setTitle:@"Подключить очки" forState:UIControlStateNormal];
-                self.connectButton.enabled = YES;
-                [self.activityIndicator stopAnimating];
-                self.isConnecting = NO;
-                break;
-
-            case BluetoothConnectionStateScanning:
-                self.bluetoothStatusLabel.text = @"Поиск устройств...";
-                self.bluetoothStatusLabel.textColor = [UIColor systemOrangeColor];
-                [self.connectButton setTitle:@"Остановить поиск" forState:UIControlStateNormal];
-                [self.activityIndicator startAnimating];
-                self.isConnecting = YES;
-                break;
-
-            case BluetoothConnectionStateConnecting:
-                self.bluetoothStatusLabel.text = @"Подключение...";
-                self.bluetoothStatusLabel.textColor = [UIColor systemOrangeColor];
-                [self.connectButton setTitle:@"Отмена" forState:UIControlStateNormal];
-                [self.activityIndicator startAnimating];
-                self.isConnecting = YES;
-                break;
-
-            case BluetoothConnectionStateConnected:
-                self.bluetoothStatusLabel.text = @"Подключено";
-                self.bluetoothStatusLabel.textColor = [UIColor systemGreenColor];
-                self.deviceNameLabel.text = self.bluetoothManager.connectedDeviceName ?: @"Очки";
-                [self.connectButton setTitle:@"Отключить очки" forState:UIControlStateNormal];
-                self.connectButton.enabled = YES;
-                [self.activityIndicator stopAnimating];
-                self.isConnecting = NO;
-                break;
-
-            case BluetoothConnectionStateDisconnecting:
-                self.bluetoothStatusLabel.text = @"Отключение...";
-                self.bluetoothStatusLabel.textColor = [UIColor systemOrangeColor];
-                self.connectButton.enabled = NO;
-                [self.activityIndicator startAnimating];
-                break;
-        }
-    });
-}
-
-/// Обновляет UI статуса сервера
-- (void)updateServerStatus:(BOOL)isAvailable version:(nullable NSString *)version {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (isAvailable) {
-            self.serverStatusLabel.text = @"Доступен";
-            self.serverStatusLabel.textColor = [UIColor systemGreenColor];
-            self.serverVersionLabel.text = version ? [NSString stringWithFormat:@"v%@", version] : @"v—";
-        } else {
-            self.serverStatusLabel.text = @"Недоступен";
-            self.serverStatusLabel.textColor = [UIColor systemRedColor];
-            self.serverVersionLabel.text = @"v—";
-        }
-    });
 }
 
 #pragma mark - Действия кнопок
 
-- (void)connectButtonTapped {
+- (void)connectTapped {
     if (self.bluetoothManager.isConnected) {
-        // Отключаем очки
         [self.bluetoothManager disconnect];
         [self.glassesWrapper teardownSDK];
     } else if (self.isConnecting) {
-        // Останавливаем сканирование
         [self.bluetoothManager stopScanning];
     } else {
-        // Начинаем сканирование
         if (!self.bluetoothManager.isBluetoothAvailable) {
-            [self showAlertWithTitle:@"Bluetooth недоступен"
-                             message:@"Пожалуйста, включите Bluetooth в настройках устройства."];
+            [self alert:@"Bluetooth недоступен" msg:@"Включите Bluetooth в настройках."];
             return;
         }
         [self.bluetoothManager startScanning];
-        [self updateUIForConnectionState:BluetoothConnectionStateScanning];
     }
 }
 
-- (void)testServerButtonTapped {
-    self.testServerButton.enabled = NO;
-    [self.activityIndicator startAnimating];
-
+- (void)serverTapped {
+    self.serverButton.enabled = NO;
+    [self.spinner startAnimating];
     [self.gatewayService getStatusWithCompletion:^(BOOL ok, NSString *version) {
-        self.testServerButton.enabled = YES;
-        [self updateServerStatus:ok version:version];
-
-        if (!ok) {
-            [self showAlertWithTitle:@"Сервер недоступен"
-                             message:@"Не удалось подключиться к gateway-backend. Проверьте настройки сети."];
-        }
+        self.serverButton.enabled = YES;
+        [self updateServerLabel:ok version:version];
     }];
 }
 
-- (void)settingsButtonTapped {
-    SettingsViewController *settingsVC = [[SettingsViewController alloc] init];
-    settingsVC.gatewayService = self.gatewayService;
-    UINavigationController *navVC = [[UINavigationController alloc] initWithRootViewController:settingsVC];
-    [self presentViewController:navVC animated:YES completion:nil];
+- (void)settingsTapped {
+    SettingsViewController *vc = [[SettingsViewController alloc] init];
+    vc.gatewayService = self.gatewayService;
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:vc]
+                       animated:YES completion:nil];
 }
 
 #pragma mark - BluetoothManagerDelegate
 
 - (void)bluetoothManagerDidUpdateAvailability:(BOOL)isAvailable {
-    if (!isAvailable) {
-        [self showAlertWithTitle:@"Bluetooth выключен"
-                         message:@"Включите Bluetooth для работы с очками."];
-    }
+    if (!isAvailable) [self alert:@"Bluetooth выключен" msg:@"Включите Bluetooth."];
 }
 
 - (void)bluetoothManagerDidChangeConnectionState:(BluetoothConnectionState)state {
-    [self updateUIForConnectionState:state];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        switch (state) {
+            case BluetoothConnectionStateDisconnected:
+                self.glassesStatusLabel.text  = @"Не подключены";
+                self.glassesStatusLabel.textColor = [UIColor systemRedColor];
+                self.deviceNameLabel.text = @"—";
+                [self.connectButton setTitle:@"Подключить очки" forState:UIControlStateNormal];
+                [self.spinner stopAnimating];
+                self.isConnecting = NO;
+                break;
+            case BluetoothConnectionStateScanning:
+                self.glassesStatusLabel.text = @"Поиск...";
+                self.glassesStatusLabel.textColor = [UIColor systemOrangeColor];
+                [self.connectButton setTitle:@"Остановить" forState:UIControlStateNormal];
+                [self.spinner startAnimating];
+                self.isConnecting = YES;
+                break;
+            case BluetoothConnectionStateConnecting:
+                self.glassesStatusLabel.text = @"Подключение...";
+                [self.spinner startAnimating];
+                break;
+            case BluetoothConnectionStateConnected:
+                self.glassesStatusLabel.text = @"Подключены";
+                self.glassesStatusLabel.textColor = [UIColor systemGreenColor];
+                self.deviceNameLabel.text = self.bluetoothManager.connectedDeviceName ?: @"TARS Glasses";
+                [self.connectButton setTitle:@"Отключить" forState:UIControlStateNormal];
+                [self.spinner stopAnimating];
+                self.isConnecting = NO;
+                break;
+            case BluetoothConnectionStateDisconnecting:
+                self.glassesStatusLabel.text = @"Отключение...";
+                break;
+        }
+    });
 }
 
 - (void)bluetoothManagerDidConnect {
-    // Активируем SDK после подключения
     [self.glassesWrapper setupSDK];
-    NSLog(@"[MainViewController] Очки подключены, SDK активирован");
 }
 
 - (void)bluetoothManagerDidDisconnectWithError:(nullable NSError *)error {
     [self.glassesWrapper teardownSDK];
-
-    if (error) {
-        [self showAlertWithTitle:@"Соединение прервано"
-                         message:error.localizedDescription ?: @"Очки были неожиданно отключены."];
-    }
+    if (error) [self alert:@"Соединение прервано" msg:error.localizedDescription];
 }
 
 - (void)bluetoothManagerDidFailWithError:(NSError *)error {
-    [self showAlertWithTitle:@"Ошибка подключения"
-                     message:error.localizedDescription ?: @"Не удалось подключиться к очкам."];
+    [self alert:@"Ошибка подключения" msg:error.localizedDescription];
 }
 
 - (void)bluetoothManagerDidDiscoverPeripherals:(NSArray<CBPeripheral *> *)peripherals {
-    // Автоматически подключаемся к первому найденному устройству
-    // В продакшн-версии: показать список и предложить выбрать
     if (peripherals.count > 0 && !self.bluetoothManager.isConnected) {
-        CBPeripheral *firstDevice = peripherals.firstObject;
-        NSLog(@"[MainViewController] Найдено устройство: %@, подключаемся...", firstDevice.name);
-        [self.bluetoothManager connect:firstDevice];
+        [self.bluetoothManager connect:peripherals.firstObject];
     }
 }
 
 #pragma mark - GlassesSDKWrapperDelegate
 
-- (void)glassesSDKWrapperDidReceiveGesture:(GlassesCommand *)command {
-    NSLog(@"[MainViewController] Жест от очков: %@", command.gesture);
-
-    // Отправляем команду на backend
-    [self.gatewayService sendCommand:command.gesture
-                            metadata:command.metadata ?: @{}
-                          completion:^(NSDictionary *response, NSError *error) {
-        if (error) {
-            NSLog(@"[MainViewController] Ошибка отправки команды: %@", error.localizedDescription);
-        } else {
-            NSLog(@"[MainViewController] Команда отправлена, ответ: %@", response);
-        }
-    }];
+- (void)glassesSDKWrapperDidActivate {
+    [self serverTapped];   // автоматически проверяем сервер при подключении
 }
 
-- (void)glassesSDKWrapperDidReceiveAudioData:(NSData *)audioData {
-    NSLog(@"[MainViewController] Получены аудиоданные от очков (%lu байт)", (unsigned long)audioData.length);
+- (void)glassesSDKWrapperDidDeactivate {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.modeLabel.text = @"Режим: —";
+    });
+}
 
-    // Отправляем аудио на backend
-    // TODO: определить длительность из реального размера данных
-    NSInteger estimatedDurationMs = (NSInteger)(audioData.length / 32); // грубая оценка для 16kHz PCM
-    [self.gatewayService sendAudioData:audioData
-                            durationMs:estimatedDurationMs
-                            completion:^(NSDictionary *response, NSError *error) {
-        if (error) {
-            NSLog(@"[MainViewController] Ошибка отправки аудио: %@", error.localizedDescription);
-        } else {
-            NSLog(@"[MainViewController] Аудио отправлено, ответ: %@", response);
-        }
-    }];
+- (void)glassesSDKWrapperDidChangeMode:(TARSRequestMode)mode {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.modeLabel.text = [NSString stringWithFormat:@"Режим: %@", modeTitle(mode)];
+    });
+}
+
+- (void)glassesSDKWrapperDidStartProcessing {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.spinner startAnimating];
+        self.serverStatusLabel.text = @"Обрабатывает...";
+        self.serverStatusLabel.textColor = [UIColor systemBlueColor];
+    });
+}
+
+- (void)glassesSDKWrapperDidFinishProcessing {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.spinner stopAnimating];
+        self.serverStatusLabel.text = @"Готов";
+        self.serverStatusLabel.textColor = [UIColor systemGreenColor];
+    });
 }
 
 - (void)glassesSDKWrapperDidUpdateBatteryLevel:(NSInteger)level isCharging:(BOOL)isCharging {
-    NSLog(@"[MainViewController] Батарея очков: %ld%%, зарядка: %@", (long)level, isCharging ? @"да" : @"нет");
-    // TODO: обновить UI с уровнем заряда очков
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.batteryLabel.text = isCharging
+            ? [NSString stringWithFormat:@"🔋 %ld%% ⚡", (long)level]
+            : [NSString stringWithFormat:@"🔋 %ld%%", (long)level];
+    });
+}
+
+- (void)glassesSDKWrapperDidReceiveLowBatteryWarning:(NSInteger)level {
+    [self alert:@"Низкий заряд" msg:[NSString stringWithFormat:@"Заряд очков: %ld%%", (long)level]];
 }
 
 - (void)glassesSDKWrapperDidFailWithError:(NSError *)error {
-    [self showAlertWithTitle:@"Ошибка очков" message:error.localizedDescription];
+    [self alert:@"Ошибка очков" msg:error.localizedDescription];
 }
 
 #pragma mark - Вспомогательные методы
 
-/// Показывает UIAlertController с заданным заголовком и сообщением
-- (void)showAlertWithTitle:(NSString *)title message:(NSString *)message {
+- (void)updateServerLabel:(BOOL)ok version:(nullable NSString *)version {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-                                                                       message:message
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        UIAlertAction *ok = [UIAlertAction actionWithTitle:@"OK"
-                                                     style:UIAlertActionStyleDefault
-                                                   handler:nil];
-        [alert addAction:ok];
-        [self presentViewController:alert animated:YES completion:nil];
+        [self.spinner stopAnimating];
+        self.serverStatusLabel.text = ok ? @"Доступен" : @"Недоступен";
+        self.serverStatusLabel.textColor = ok ? [UIColor systemGreenColor] : [UIColor systemRedColor];
+    });
+}
+
+- (UIView *)card {
+    UIView *v = [[UIView alloc] init];
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+    v.backgroundColor = [UIColor secondarySystemBackgroundColor];
+    v.layer.cornerRadius = 12;
+    return v;
+}
+
+- (UILabel *)label:(NSString *)text style:(UIFontTextStyle)style {
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = [UIFont preferredFontForTextStyle:style];
+    l.adjustsFontForContentSizeCategory = YES;
+    l.numberOfLines = 1;
+    return l;
+}
+
+- (UIButton *)buttonTitle:(NSString *)title action:(SEL)action filled:(BOOL)filled {
+    UIButton *b;
+    if (@available(iOS 15.0, *)) {
+        UIButtonConfiguration *cfg = filled
+            ? [UIButtonConfiguration filledButtonConfiguration]
+            : [UIButtonConfiguration borderedButtonConfiguration];
+        cfg.title = title;
+        b = [UIButton buttonWithConfiguration:cfg primaryAction:nil];
+    } else {
+        b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setTitle:title forState:UIControlStateNormal];
+    }
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+- (void)alert:(NSString *)title msg:(NSString *)msg {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:title
+                                                                   message:msg
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
     });
 }
 

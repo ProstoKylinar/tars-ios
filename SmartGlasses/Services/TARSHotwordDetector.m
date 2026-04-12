@@ -1,0 +1,209 @@
+//
+//  TARSHotwordDetector.m
+//  SmartGlasses
+//
+//  Реализация детектора hotword "ТАРС" через SFSpeechRecognizer (on-device).
+//
+
+#import "TARSHotwordDetector.h"
+#import <Speech/Speech.h>
+#import <AVFoundation/AVFoundation.h>
+
+/// Варианты написания hotword (STT может транскрибировать по-разному)
+static NSArray<NSString *> *kTARSKeywords;
+
+@interface TARSHotwordDetector ()
+
+@property (nonatomic, strong) SFSpeechRecognizer *speechRecognizer;
+@property (nonatomic, strong) AVAudioEngine *audioEngine;
+@property (nonatomic, strong, nullable) SFSpeechAudioBufferRecognitionRequest *recognitionRequest;
+@property (nonatomic, strong, nullable) SFSpeechRecognitionTask *recognitionTask;
+@property (nonatomic, assign) BOOL isListening;
+
+/// Время последней активации (защита от двойного срабатывания)
+@property (nonatomic, strong, nullable) NSDate *lastActivationTime;
+
+@end
+
+@implementation TARSHotwordDetector
+
+#pragma mark - Инициализация
+
++ (void)initialize {
+    if (self == [TARSHotwordDetector class]) {
+        // Все варианты транскрипции слова "ТАРС" разными STT-движками
+        kTARSKeywords = @[@"тарс", @"tars", @"тар", @"tarс", @"tarс", @"тарc"];
+    }
+}
+
++ (instancetype)shared {
+    static TARSHotwordDetector *_instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        _instance = [[TARSHotwordDetector alloc] init];
+    });
+    return _instance;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        // Пробуем русскую локаль, fallback на английскую
+        _speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"ru-RU"]];
+        if (!_speechRecognizer || !_speechRecognizer.isAvailable) {
+            _speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"en-US"]];
+        }
+        _audioEngine = [[AVAudioEngine alloc] init];
+        _isListening = NO;
+    }
+    return self;
+}
+
+#pragma mark - Разрешения
+
+- (void)requestPermissionsWithCompletion:(void (^)(BOOL granted))completion {
+    [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
+        if (status != SFSpeechRecognizerAuthorizationStatusAuthorized) {
+            NSLog(@"[TARSHotword] Нет разрешения на распознавание речи");
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+            return;
+        }
+
+        [[AVAudioSession sharedInstance] requestRecordPermission:^(BOOL granted) {
+            NSLog(@"[TARSHotword] Разрешение микрофона: %@", granted ? @"да" : @"нет");
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(granted); });
+        }];
+    }];
+}
+
+#pragma mark - Управление
+
+- (void)startListening {
+    if (self.isListening) return;
+    if (!self.speechRecognizer || !self.speechRecognizer.isAvailable) {
+        NSLog(@"[TARSHotword] SFSpeechRecognizer недоступен");
+        return;
+    }
+
+    NSError *error = nil;
+
+    // Настраиваем аудиосессию для фонового прослушивания
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryPlayAndRecord
+             withOptions:AVAudioSessionCategoryOptionDefaultToSpeaker |
+                         AVAudioSessionCategoryOptionAllowBluetooth
+                   error:&error];
+    if (error) {
+        NSLog(@"[TARSHotword] Ошибка настройки AVAudioSession: %@", error.localizedDescription);
+        return;
+    }
+    [session setActive:YES error:&error];
+    if (error) {
+        NSLog(@"[TARSHotword] Ошибка активации AVAudioSession: %@", error.localizedDescription);
+        return;
+    }
+
+    // Создаём запрос на распознавание с on-device моделью
+    self.recognitionRequest = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
+    self.recognitionRequest.requiresOnDeviceRecognition = YES;    // без интернета, без Apple серверов
+    self.recognitionRequest.shouldReportPartialResults = YES;      // реагируем на частичные результаты
+
+    // Захватываем вывод микрофона и передаём в запрос
+    AVAudioInputNode *inputNode = self.audioEngine.inputNode;
+    AVAudioFormat *format = [inputNode outputFormatForBus:0];
+
+    __weak typeof(self) weakSelf = self;
+    [inputNode installTapOnBus:0
+                    bufferSize:1024
+                        format:format
+                         block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+        [weakSelf.recognitionRequest appendAudioPCMBuffer:buffer];
+    }];
+
+    // Запускаем задачу распознавания
+    self.recognitionTask = [self.speechRecognizer recognitionTaskWithRequest:self.recognitionRequest
+                                                               resultHandler:^(SFSpeechRecognitionResult *result,
+                                                                               NSError *taskError) {
+        if (taskError) {
+            NSLog(@"[TARSHotword] Ошибка распознавания: %@", taskError.localizedDescription);
+            [weakSelf restartListening];
+            return;
+        }
+
+        if (result) {
+            NSString *transcript = result.bestTranscription.formattedString.lowercaseString;
+            [weakSelf checkTranscriptForHotword:transcript];
+        }
+
+        // Задача завершилась — перезапускаем (SFSpeechRecognizer имеет лимит ~1 мин)
+        if (result.isFinal) {
+            [weakSelf restartListening];
+        }
+    }];
+
+    // Запускаем аудиодвижок
+    [self.audioEngine prepare];
+    [self.audioEngine startAndReturnError:&error];
+    if (error) {
+        NSLog(@"[TARSHotword] Ошибка запуска AVAudioEngine: %@", error.localizedDescription);
+        return;
+    }
+
+    self.isListening = YES;
+    NSLog(@"[TARSHotword] Начал слушать hotword 'ТАРС'");
+}
+
+- (void)stopListening {
+    if (!self.isListening) return;
+
+    [self.audioEngine stop];
+    [self.audioEngine.inputNode removeTapOnBus:0];
+    [self.recognitionRequest endAudio];
+    [self.recognitionTask cancel];
+
+    self.recognitionRequest = nil;
+    self.recognitionTask = nil;
+    self.isListening = NO;
+
+    NSLog(@"[TARSHotword] Остановил прослушивание");
+}
+
+#pragma mark - Приватные методы
+
+/// Проверяет транскрипт на наличие hotword
+- (void)checkTranscriptForHotword:(NSString *)transcript {
+    for (NSString *keyword in kTARSKeywords) {
+        if ([transcript containsString:keyword]) {
+            // Защита от двойного срабатывания в течение 2 секунд
+            if (self.lastActivationTime &&
+                [[NSDate date] timeIntervalSinceDate:self.lastActivationTime] < 2.0) {
+                return;
+            }
+            self.lastActivationTime = [NSDate date];
+            NSLog(@"[TARSHotword] Hotword обнаружен в: '%@'", transcript);
+
+            [self stopListening];   // прекращаем слушать пока идёт запрос
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self.delegate hotwordDetected];
+            });
+            return;
+        }
+    }
+}
+
+/// Перезапускает прослушивание (вызывается когда задача завершилась)
+- (void)restartListening {
+    if (!self.isListening) return;
+
+    // Небольшая задержка чтобы избежать мгновенного рестарта
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (self.isListening) {
+            self.isListening = NO;
+            [self startListening];
+        }
+    });
+}
+
+@end
