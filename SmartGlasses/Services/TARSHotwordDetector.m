@@ -9,8 +9,11 @@
 #import <Speech/Speech.h>
 #import <AVFoundation/AVFoundation.h>
 
-/// Варианты написания hotword (STT может транскрибировать по-разному)
+/// Варианты написания hotword активации (STT может транскрибировать по-разному)
 static NSArray<NSString *> *kTARSKeywords;
+
+/// Слова отмены текущей операции
+static NSArray<NSString *> *kCancelKeywords;
 
 @interface TARSHotwordDetector ()
 
@@ -19,6 +22,9 @@ static NSArray<NSString *> *kTARSKeywords;
 @property (nonatomic, strong, nullable) SFSpeechAudioBufferRecognitionRequest *recognitionRequest;
 @property (nonatomic, strong, nullable) SFSpeechRecognitionTask *recognitionTask;
 @property (nonatomic, assign) BOOL isListening;
+
+/// YES — слушаем слова отмены ("хватит"), NO — слушаем hotword "ТАРС"
+@property (nonatomic, assign) BOOL isInCancelMode;
 
 /// Время последней активации (защита от двойного срабатывания)
 @property (nonatomic, strong, nullable) NSDate *lastActivationTime;
@@ -33,6 +39,13 @@ static NSArray<NSString *> *kTARSKeywords;
     if (self == [TARSHotwordDetector class]) {
         // Все варианты транскрипции слова "ТАРС" разными STT-движками
         kTARSKeywords = @[@"тарс", @"tars", @"тар", @"tarс", @"tarс", @"тарc"];
+
+        // Слова отмены — проверяем когда запрос уже отправлен
+        kCancelKeywords = @[
+            @"хватит", @"стоп", @"отмена", @"отмени", @"достаточно",
+            @"остановись", @"прекрати", @"прекратить",
+            @"stop", @"cancel", @"enough"
+        ];
     }
 }
 
@@ -79,6 +92,17 @@ static NSArray<NSString *> *kTARSKeywords;
 #pragma mark - Управление
 
 - (void)startListening {
+    self.isInCancelMode = NO;
+    [self _startEngine];
+}
+
+- (void)startListeningForCancelWord {
+    self.isInCancelMode = YES;
+    [self _startEngine];
+}
+
+/// Запускает аудиодвижок и задачу распознавания (общая логика для обоих режимов)
+- (void)_startEngine {
     if (self.isListening) return;
     if (!self.speechRecognizer || !self.speechRecognizer.isAvailable) {
         NSLog(@"[TARSHotword] SFSpeechRecognizer недоступен");
@@ -105,8 +129,8 @@ static NSArray<NSString *> *kTARSKeywords;
 
     // Создаём запрос на распознавание с on-device моделью
     self.recognitionRequest = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
-    self.recognitionRequest.requiresOnDeviceRecognition = YES;    // без интернета, без Apple серверов
-    self.recognitionRequest.shouldReportPartialResults = YES;      // реагируем на частичные результаты
+    self.recognitionRequest.requiresOnDeviceRecognition = YES;
+    self.recognitionRequest.shouldReportPartialResults = YES;
 
     // Захватываем вывод микрофона и передаём в запрос
     AVAudioInputNode *inputNode = self.audioEngine.inputNode;
@@ -132,7 +156,7 @@ static NSArray<NSString *> *kTARSKeywords;
 
         if (result) {
             NSString *transcript = result.bestTranscription.formattedString.lowercaseString;
-            [weakSelf checkTranscriptForHotword:transcript];
+            [weakSelf checkTranscript:transcript];
         }
 
         // Задача завершилась — перезапускаем (SFSpeechRecognizer имеет лимит ~1 мин)
@@ -150,7 +174,7 @@ static NSArray<NSString *> *kTARSKeywords;
     }
 
     self.isListening = YES;
-    NSLog(@"[TARSHotword] Начал слушать hotword 'ТАРС'");
+    NSLog(@"[TARSHotword] Начал слушать (%@)", self.isInCancelMode ? @"cancel-режим" : @"hotword ТАРС");
 }
 
 - (void)stopListening {
@@ -164,13 +188,23 @@ static NSArray<NSString *> *kTARSKeywords;
     self.recognitionRequest = nil;
     self.recognitionTask = nil;
     self.isListening = NO;
+    self.isInCancelMode = NO;
 
     NSLog(@"[TARSHotword] Остановил прослушивание");
 }
 
 #pragma mark - Приватные методы
 
-/// Проверяет транскрипт на наличие hotword
+/// Маршрутизирует транскрипт в нужный обработчик в зависимости от режима
+- (void)checkTranscript:(NSString *)transcript {
+    if (self.isInCancelMode) {
+        [self checkTranscriptForCancelWord:transcript];
+    } else {
+        [self checkTranscriptForHotword:transcript];
+    }
+}
+
+/// Проверяет транскрипт на наличие hotword "ТАРС"
 - (void)checkTranscriptForHotword:(NSString *)transcript {
     for (NSString *keyword in kTARSKeywords) {
         if ([transcript containsString:keyword]) {
@@ -186,6 +220,30 @@ static NSArray<NSString *> *kTARSKeywords;
 
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self.delegate hotwordDetected];
+            });
+            return;
+        }
+    }
+}
+
+/// Проверяет транскрипт на слова отмены ("хватит", "стоп" и т.д.)
+- (void)checkTranscriptForCancelWord:(NSString *)transcript {
+    for (NSString *keyword in kCancelKeywords) {
+        if ([transcript containsString:keyword]) {
+            // Защита от двойного срабатывания в течение 2 секунд
+            if (self.lastActivationTime &&
+                [[NSDate date] timeIntervalSinceDate:self.lastActivationTime] < 2.0) {
+                return;
+            }
+            self.lastActivationTime = [NSDate date];
+            NSLog(@"[TARSHotword] Слово отмены обнаружено: '%@' в '%@'", keyword, transcript);
+
+            [self stopListening];
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if ([self.delegate respondsToSelector:@selector(cancelWordDetected)]) {
+                    [self.delegate cancelWordDetected];
+                }
             });
             return;
         }

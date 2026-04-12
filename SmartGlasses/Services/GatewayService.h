@@ -64,6 +64,11 @@ NS_ASSUME_NONNULL_BEGIN
                toLang:(NSString *)toLang
            completion:(void (^)(NSString * _Nullable translation, NSError * _Nullable error))completion;
 
+#pragma mark - Управление запросами
+
+/// Отменить текущий активный HTTP-запрос (при прерывании пользователем)
+- (void)cancelCurrentRequest;
+
 @end
 
 NS_ASSUME_NONNULL_END

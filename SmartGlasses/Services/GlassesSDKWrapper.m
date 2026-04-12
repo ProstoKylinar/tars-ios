@@ -140,17 +140,47 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
 }
 
 - (void)stopCurrentResponse {
+    [self cancelCurrentOperation];
+}
+
+/// Отменяет текущую операцию — работает и во время HTTP-запроса, и во время TTS
+- (void)cancelCurrentOperation {
+    NSLog(@"[GlassesSDKWrapper] Прерывание текущей операции");
+    [[GatewayService shared] cancelCurrentRequest];
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:nil];
     self.isBusy = NO;
+    // Возвращаемся в обычный hotword-режим
     [[TARSHotwordDetector shared] startListening];
-    NSLog(@"[GlassesSDKWrapper] Ответ остановлен");
+
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidFinishProcessing];
+        });
+    }
 }
 
 #pragma mark - Обработка жестов (QCSDKManagerDelegate)
 
 - (void)didReceiveDeviceTouchEvent:(QCDeviceTouchAction)event {
-    NSLog(@"[GlassesSDKWrapper] Жест: %ld", (long)event);
+    NSLog(@"[GlassesSDKWrapper] Жест: %ld (isBusy: %@)", (long)event, self.isBusy ? @"да" : @"нет");
+
+    // Если идёт запрос или воспроизведение — любой активирующий жест прерывает его
+    if (self.isBusy) {
+        switch (event) {
+            case QCDeviceTouchActionSingleTap:
+            case QCDeviceTouchActionDoubleTap:
+            case QCDeviceTouchActionTripleTap:
+            case QCDeviceTouchActionLongPress:
+            case QCDeviceTouchActionBackward:
+                NSLog(@"[GlassesSDKWrapper] Жест во время операции → прерывание");
+                [self cancelCurrentOperation];
+                return;
+            default:
+                return; // остальные жесты (Forward, Wear, Remove) игнорируем пока занят
+        }
+    }
 
     switch (event) {
         case QCDeviceTouchActionSingleTap:
@@ -223,7 +253,8 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
     // Сигнал очкам: думаем
     [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:nil];
     self.isBusy = YES;
-    [[TARSHotwordDetector shared] stopListening];
+    // Переключаем hotword-детектор в cancel-режим: слушаем "хватит" вместо "ТАРС"
+    [[TARSHotwordDetector shared] startListeningForCancelWord];
 
     if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -278,7 +309,7 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
         [self.imageBuffer setLength:0];
 
         self.isBusy = YES;
-        [[TARSHotwordDetector shared] stopListening];
+        [[TARSHotwordDetector shared] startListeningForCancelWord];
         [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:nil];
 
         if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
@@ -301,7 +332,7 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
     if (imageData.length > 0) {
         NSLog(@"[GlassesSDKWrapper] Изображение (цельное, %lu байт)", (unsigned long)imageData.length);
         self.isBusy = YES;
-        [[TARSHotwordDetector shared] stopListening];
+        [[TARSHotwordDetector shared] startListeningForCancelWord];
         [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:nil];
 
         [[GatewayService shared] sendVisionImage:imageData
@@ -362,9 +393,15 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
     [self activateVoiceInput];
 }
 
+- (void)cancelWordDetected {
+    NSLog(@"[GlassesSDKWrapper] Голосовая отмена: пользователь сказал 'хватит'");
+    [self cancelCurrentOperation];
+}
+
 #pragma mark - TTSServiceDelegate
 
 - (void)ttsServiceDidFinishSpeaking {
+    if (!self.isBusy) return; // уже сброшено через cancelCurrentOperation
     self.isBusy = NO;
     // Возобновляем hotword после окончания ответа
     [[TARSHotwordDetector shared] startListening];
@@ -377,6 +414,7 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
 }
 
 - (void)ttsServiceDidStopSpeaking {
+    if (!self.isBusy) return; // уже сброшено через cancelCurrentOperation
     self.isBusy = NO;
     [[TARSHotwordDetector shared] startListening];
 
@@ -391,6 +429,12 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
 
 /// Обрабатывает ответ сервера — запускает TTS или сообщает об ошибке
 - (void)handleServerResponse:(nullable NSString *)text error:(nullable NSError *)error {
+    // Запрос был отменён пользователем — состояние уже сброшено в cancelCurrentOperation
+    if (error && error.code == NSURLErrorCancelled) {
+        NSLog(@"[GlassesSDKWrapper] Запрос отменён — игнорируем callback");
+        return;
+    }
+
     if (error || !text) {
         NSLog(@"[GlassesSDKWrapper] Ошибка от сервера: %@", error.localizedDescription);
         // Сигнал очкам: нет сети / ошибка

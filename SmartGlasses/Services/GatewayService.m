@@ -13,6 +13,8 @@ static NSString *const kAuthTokenKey = @"TARSAuthToken";
 @interface GatewayService ()
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, copy, readwrite) NSString *baseURL;
+/// Текущая активная задача (чтобы её можно было отменить)
+@property (nonatomic, strong, nullable) NSURLSessionDataTask *currentTask;
 @end
 
 @implementation GatewayService
@@ -150,8 +152,14 @@ static NSString *const kAuthTokenKey = @"TARSAuthToken";
 /// Базовый метод выполнения запроса
 - (void)execute:(NSMutableURLRequest *)req
      completion:(void (^)(NSDictionary * _Nullable, NSError * _Nullable))completion {
-    [[self.session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
+    NSURLSessionDataTask *task = [self.session dataTaskWithRequest:req
+                                               completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            // Сбрасываем текущую задачу если это она и есть
+            if (self.currentTask && self.currentTask.state != NSURLSessionTaskStateRunning) {
+                self.currentTask = nil;
+            }
+
             if (error) { completion(nil, error); return; }
 
             NSHTTPURLResponse *http = (NSHTTPURLResponse *)resp;
@@ -168,7 +176,17 @@ static NSString *const kAuthTokenKey = @"TARSAuthToken";
             NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
             completion(json, jsonErr);
         });
-    }] resume];
+    }];
+    self.currentTask = task;
+    [task resume];
+}
+
+- (void)cancelCurrentRequest {
+    if (self.currentTask) {
+        NSLog(@"[GatewayService] Отмена запроса: %@", self.currentTask.currentRequest.URL.path);
+        [self.currentTask cancel];
+        self.currentTask = nil;
+    }
 }
 
 @end
