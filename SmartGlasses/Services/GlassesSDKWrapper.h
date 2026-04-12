@@ -1,0 +1,81 @@
+//
+//  GlassesSDKWrapper.h
+//  SmartGlasses
+//
+//  Центральный координатор TARS. Обёртка над QCSDK.
+//
+//  Полный пайплайн внутри этого класса:
+//  жест/hotword → STT очков → GatewayService → TTSService → очки
+//
+//  ViewControllers видят только делегат для UI-обновлений.
+//
+
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Режим запроса к серверу (переключается жестами)
+typedef NS_ENUM(NSInteger, TARSRequestMode) {
+    TARSRequestModeChat        = 0, ///< Прямой AI-чат (SingleTap / hotword)
+    TARSRequestModeWebSearch   = 1, ///< Поиск в интернете + AI (LongPress)
+    TARSRequestModeTranslate   = 2, ///< Перевод речи (TripleTap)
+    TARSRequestModeVision      = 3, ///< Анализ кадра с камеры (DoubleTap)
+};
+
+@protocol GlassesSDKWrapperDelegate <NSObject>
+@optional
+
+/// Вызывается когда очки подключены и SDK готов
+- (void)glassesSDKWrapperDidActivate;
+
+/// Вызывается когда очки отключены
+- (void)glassesSDKWrapperDidDeactivate;
+
+/// Вызывается при смене режима запроса (для обновления UI)
+- (void)glassesSDKWrapperDidChangeMode:(TARSRequestMode)mode;
+
+/// Вызывается когда TARS начал обрабатывать запрос (для анимации в UI)
+- (void)glassesSDKWrapperDidStartProcessing;
+
+/// Вызывается когда TARS закончил отвечать (для остановки анимации)
+- (void)glassesSDKWrapperDidFinishProcessing;
+
+/// Уровень заряда батареи очков
+- (void)glassesSDKWrapperDidUpdateBatteryLevel:(NSInteger)level isCharging:(BOOL)isCharging;
+
+/// Предупреждение о низком заряде
+- (void)glassesSDKWrapperDidReceiveLowBatteryWarning:(NSInteger)level;
+
+/// Критическая ошибка SDK (отвязка устройства и т.п.)
+- (void)glassesSDKWrapperDidFailWithError:(NSError *)error;
+
+@end
+
+@interface GlassesSDKWrapper : NSObject
+
+@property (nonatomic, weak, nullable) id<GlassesSDKWrapperDelegate> delegate;
+
+/// Текущий режим запроса
+@property (nonatomic, assign, readonly) TARSRequestMode currentMode;
+
+/// Язык перевода (цель, например "ru"). Берётся из NSUserDefaults.
+@property (nonatomic, copy) NSString *translateToLang;
+
+/// Синглтон
++ (instancetype)shared;
+
+/// Настроить SDK после подключения очков (вызывает BluetoothManager)
+- (void)setupSDK;
+
+/// Деактивировать SDK при отключении очков
+- (void)teardownSDK;
+
+/// Принудительно запустить голосовой запрос (вызывается из TARSHotwordDetector)
+- (void)activateVoiceInput;
+
+/// Остановить текущее воспроизведение ответа
+- (void)stopCurrentResponse;
+
+@end
+
+NS_ASSUME_NONNULL_END
