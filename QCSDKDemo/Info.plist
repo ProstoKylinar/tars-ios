@@ -2,32 +2,43 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>GatewayBaseURL</key>
+	<string>https://api.tars-tech.ru</string>
+
+	<key>TARSDefaultLanguage</key>
+	<string>ru</string>
+
+	<key>TARSTranslateTo</key>
+	<string>ru</string>
+
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
-		<key>NSExceptionDomains</key>
-		<dict>
-			<key>192.168.31.1</key>
-			<dict>
-				<key>NSExceptionAllowsInsecureHTTPLoads</key>
-				<true/>
-				<key>NSIncludesSubdomains</key>
-				<true/>
-			</dict>
-		</dict>
 	</dict>
+
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ТАРС использует микрофон для распознавания голосовых команд</string>
+
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>ТАРС слушает команду активации "ТАРС" для запуска ассистента</string>
+
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>ТАРС подключается к смарт-очкам по Bluetooth</string>
+
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
 		<string>_http._udp</string>
 	</array>
+
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
 		<string>fetch</string>
+		<string>audio</string>
 	</array>
 </dict>
 </plist>
