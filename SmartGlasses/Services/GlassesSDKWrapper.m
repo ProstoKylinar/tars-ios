@@ -478,6 +478,14 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         return;
     }
 
+    // 16kHz 16-bit mono = 32000 байт/сек → 0.5 сек = 16000 байт.
+    // Запись короче — это хвост хотворда, игнорируем.
+    if (self.voicePCMBuffer.length < 16000) {
+        NSLog(@"[GlassesSDKWrapper] Слишком короткая запись (%lu байт) — пропускаем", (unsigned long)self.voicePCMBuffer.length);
+        [self cancelCurrentOperation];
+        return;
+    }
+
     NSData *pcm = [self.voicePCMBuffer copy];
     [self.voicePCMBuffer setLength:0];
     [self transcribeGlassesPCM:pcm];
@@ -523,6 +531,15 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     __weak typeof(self) weakSelf = self;
     self.recognitionTask = [self.speechRecognizer recognitionTaskWithRequest:request
                                                               resultHandler:^(SFSpeechRecognitionResult *result, NSError *error) {
+        // Ошибка STT (нет сети, таймаут, отказ) — без этого isBusy навсегда остаётся YES
+        if (error) {
+            NSLog(@"[GlassesSDKWrapper] STT ошибка: %@", error.localizedDescription);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf cancelCurrentOperation];
+            });
+            return;
+        }
+
         if (!result.isFinal) return;
 
         NSString *text = result.bestTranscription.formattedString;
@@ -588,7 +605,14 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 - (void)hotwordDetected {
     NSLog(@"[GlassesSDKWrapper] Hotword 'ТАРС' обнаружен");
     [self setMode:TARSRequestModeChat];
-    [self activateVoiceInput];
+    // Задержка 700мс: за это время хвост слова "ТАРС" с микрофона очков успевает стихнуть,
+    // иначе очки захватывают его в запись и сразу шлют как "запрос".
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!self.isBusy) {
+            [self activateVoiceInput];
+        }
+    });
 }
 
 - (void)cancelWordDetected {
