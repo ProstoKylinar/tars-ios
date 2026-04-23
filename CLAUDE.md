@@ -5,7 +5,7 @@ iOS-приложение-компаньон для смарт-очков TARS. �
 очки ↔ Bluetooth ↔ iOS ↔ HTTPS ↔ backend.
 
 ## Ключевые факты о железе
-- **STT встроен в очки** — распознавание речи на борту, iOS получает уже готовый текст
+- **STT делает iPhone** — очки записывают звук с mic и передают Opus-аудио по BLE (40 байт/20ms, 16kHz), iOS декодирует через JLOpusDecoder и распознаёт через SFSpeechRecognizer
 - **TTS делает iOS** — текст → PCM → очки через JLAudioUnitKit (16kHz, mono, Opus/PCM)
 - **Hotword "ТАРС"** — обнаруживается на iPhone через SFSpeechRecognizer (on-device, offline)
 - Камера очков → чанки JPEG через BT → iOS → base64 → сервер → описание → TTS
