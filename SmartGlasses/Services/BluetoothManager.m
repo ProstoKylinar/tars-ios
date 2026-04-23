@@ -85,15 +85,9 @@
     [self.discoveredPeripherals removeAllObjects];
     self.connectionState = BluetoothConnectionStateScanning;
 
-    // Фильтруем по UUID сервисов QCSDK — подключаемся только к совместимым очкам
-    NSMutableArray *uuids = [NSMutableArray array];
-    if (QCSDKSERVERUUID1.length > 0) [uuids addObject:[CBUUID UUIDWithString:QCSDKSERVERUUID1]];
-    if (QCSDKSERVERUUID2.length > 0) [uuids addObject:[CBUUID UUIDWithString:QCSDKSERVERUUID2]];
-
     NSDictionary *scanOptions = @{CBCentralManagerScanOptionAllowDuplicatesKey: @NO};
-    [self.centralManager scanForPeripheralsWithServices:(uuids.count > 0 ? uuids : nil)
-                                               options:scanOptions];
-    NSLog(@"[TARSBluetoothManager] Сканирование с фильтром QCSDK UUID: %@", uuids);
+    [self.centralManager scanForPeripheralsWithServices:nil options:scanOptions];
+    NSLog(@"[TARSBluetoothManager] Начато сканирование Bluetooth-устройств");
 
     NSLog(@"[TARSBluetoothManager] Начато сканирование Bluetooth-устройств");
 
@@ -197,8 +191,10 @@
      advertisementData:(NSDictionary<NSString *, id> *)advertisementData
                   RSSI:(NSNumber *)RSSI {
 
-    // Фильтруем устройства без имени
-    if (peripheral.name.length == 0) return;
+    // Фильтруем: очки имеют имя начинающееся с "a2" (например "a2_glasses", "a2 pro")
+    NSString *name = peripheral.name ?: @"";
+    if (name.length == 0) return;
+    if (![name.lowercaseString hasPrefix:@"a2"]) return;
 
     // Проверяем, не добавили ли уже это устройство
     for (CBPeripheral *existing in self.discoveredPeripherals) {
@@ -208,7 +204,7 @@
     }
 
     [self.discoveredPeripherals addObject:peripheral];
-    NSLog(@"[TARSBluetoothManager] Обнаружено устройство: %@ (RSSI: %@)", peripheral.name, RSSI);
+    NSLog(@"[TARSBluetoothManager] Обнаружено устройство: %@ (RSSI: %@)", name, RSSI);
 
     if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidDiscoverPeripherals:)]) {
         [self.delegate bluetoothManagerDidDiscoverPeripherals:[self.discoveredPeripherals copy]];
