@@ -43,6 +43,9 @@ static NSArray<NSString *> *kCancelKeywords;
 /// Позволяет resultHandler'у отклонять колбэки от предыдущих (уже отменённых) задач.
 @property (nonatomic, assign) NSInteger taskGeneration;
 
+/// Счётчик буферов от tap в текущей query-сессии (для диагностики)
+@property (nonatomic, assign) NSInteger queryTapBufferCount;
+
 /// Таймаут query-режима: если пользователь молчит >8с — возвращаем пустую строку
 @property (nonatomic, copy, nullable) dispatch_block_t queryTimeoutBlock;
 
@@ -207,7 +210,16 @@ static NSArray<NSString *> *kCancelKeywords;
                                     bufferSize:4096
                                         format:nil
                                          block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-        [weakSelf.recognitionRequest appendAudioPCMBuffer:buffer];
+        TARSHotwordDetector *s = weakSelf;
+        if (!s) return;
+        if (s.isInQueryMode) {
+            s.queryTapBufferCount++;
+            if (s.queryTapBufferCount == 1 || s.queryTapBufferCount == 10) {
+                NSLog(@"[TARSHotword] Tap→request буфер #%ld (query, frames=%u)",
+                      (long)s.queryTapBufferCount, buffer.frameLength);
+            }
+        }
+        [s.recognitionRequest appendAudioPCMBuffer:buffer];
     }];
 }
 
@@ -230,9 +242,15 @@ static NSArray<NSString *> *kCancelKeywords;
 
     // Обновляем ПЕРЕД созданием task: буферы от tap сразу идут в новый request
     self.recognitionRequest = request;
+    self.queryTapBufferCount = 0;
 
     NSInteger generation = ++self.taskGeneration;
     __weak typeof(self) weakSelf = self;
+
+    NSLog(@"[TARSHotword] Создаём recognition task (gen %ld, onDevice=%d, recognizer=%@)",
+          (long)generation,
+          (int)request.requiresOnDeviceRecognition,
+          self.speechRecognizer ? @"OK" : @"nil");
 
     self.recognitionTask = [self.speechRecognizer recognitionTaskWithRequest:self.recognitionRequest
                                                                resultHandler:^(SFSpeechRecognitionResult *result,
@@ -286,7 +304,10 @@ static NSArray<NSString *> *kCancelKeywords;
     }];
 
     NSString *modeLabel = self.isInQueryMode ? @"query-режим" : (self.isInCancelMode ? @"cancel-режим" : @"hotword ТАРС");
-    NSLog(@"[TARSHotword] Начал слушать (%@)", modeLabel);
+    NSLog(@"[TARSHotword] Начал слушать (%@), task=%@, state=%ld",
+          modeLabel,
+          self.recognitionTask ? @"OK" : @"nil",
+          self.recognitionTask ? (long)self.recognitionTask.state : -1L);
 }
 
 /// Запускает перезапуск задачи через 0.3с (вызывается при isFinal/error в hotword/cancel режиме)
