@@ -92,6 +92,10 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 #pragma mark - Публичные методы
 
 - (void)setupSDK {
+    // addPeripheral:finished: внутри SDK сбрасывает делегата — переустанавливаем здесь,
+    // уже после того как периферия зарегистрирована и SDK готов принимать команды.
+    [QCSDKManager shareInstance].delegate = self;
+
     // Подписываемся на уведомление о готовности BLE-характеристик.
     // Все команды SDK должны выполняться ПОСЛЕ этого события, иначе провалятся.
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -169,6 +173,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 }
 
 - (void)teardownSDK {
+    [QCSDKManager shareInstance].delegate = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyRetrieveFinish object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyD2P object:nil];
     [[TARSHotwordDetector shared] stopListening];
