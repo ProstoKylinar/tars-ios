@@ -8,7 +8,7 @@
 //
 
 #import <UIKit/UIKit.h>
-#import "BluetoothManager.h"
+#import "TARSBluetoothManager.h"
 #import "GatewayService.h"
 #import "GlassesSDKWrapper.h"
 
@@ -17,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface MainViewController : UIViewController
 
 /// Bluetooth-менеджер (внедряется извне — dependency injection)
-@property (nonatomic, strong) BluetoothManager *bluetoothManager;
+@property (nonatomic, strong) TARSBluetoothManager *bluetoothManager;
 
 /// Сервис для работы с backend (внедряется извне)
 @property (nonatomic, strong) GatewayService *gatewayService;

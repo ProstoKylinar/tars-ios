@@ -19,7 +19,7 @@ static NSString *modeTitle(TARSRequestMode mode) {
     }
 }
 
-@interface MainViewController () <BluetoothManagerDelegate, GlassesSDKWrapperDelegate>
+@interface MainViewController () <TARSBluetoothManagerDelegate, GlassesSDKWrapperDelegate>
 
 // UI
 @property (nonatomic, strong) UILabel *glassesStatusLabel;
@@ -47,7 +47,7 @@ static NSString *modeTitle(TARSRequestMode mode) {
     self.view.backgroundColor = [UIColor systemBackgroundColor];
 
     // Берём синглтоны если не инжектированы
-    if (!self.bluetoothManager) self.bluetoothManager = [BluetoothManager shared];
+    if (!self.bluetoothManager) self.bluetoothManager = [TARSBluetoothManager shared];
     if (!self.gatewayService)   self.gatewayService   = [GatewayService shared];
     if (!self.glassesWrapper)   self.glassesWrapper   = [GlassesSDKWrapper shared];
 
@@ -199,7 +199,7 @@ static NSString *modeTitle(TARSRequestMode mode) {
                        animated:YES completion:nil];
 }
 
-#pragma mark - BluetoothManagerDelegate
+#pragma mark - TARSBluetoothManagerDelegate
 
 - (void)bluetoothManagerDidUpdateAvailability:(BOOL)isAvailable {
     if (!isAvailable) [self alert:@"Bluetooth выключен" msg:@"Включите Bluetooth."];
