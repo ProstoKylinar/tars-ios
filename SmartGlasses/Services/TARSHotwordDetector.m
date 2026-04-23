@@ -234,11 +234,35 @@ static NSArray<NSString *> *kCancelKeywords;
     [self.recognitionTask cancel];
     self.recognitionTask = nil;
 
-    SFSpeechAudioBufferRecognitionRequest *request = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
-    if (@available(iOS 13.0, *)) {
-        request.requiresOnDeviceRecognition = self.speechRecognizer.supportsOnDeviceRecognition;
+    // Для query-режима создаём СВЕЖИЙ recognizer. На iOS 17+ on-device модель "залипает"
+    // после cancel предыдущего task — task создаётся, но resultHandler никогда не вызывается.
+    // Отдельный инстанс recognizer обходит этот баг.
+    SFSpeechRecognizer *recognizer;
+    if (self.isInQueryMode) {
+        NSLocale *locale = self.speechRecognizer.locale ?: [NSLocale localeWithLocaleIdentifier:@"ru-RU"];
+        recognizer = [[SFSpeechRecognizer alloc] initWithLocale:locale];
+        if (!recognizer || !recognizer.isAvailable) {
+            recognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"en-US"]];
+        }
+    } else {
+        recognizer = self.speechRecognizer;
     }
+
+    SFSpeechAudioBufferRecognitionRequest *request = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
     request.shouldReportPartialResults = YES;
+    if (self.isInQueryMode) {
+        // Server-based для query: on-device Russian модель ненадёжна для длинных фраз,
+        // и всё равно текст уйдёт на наш gateway-сервер.
+        request.taskHint = SFSpeechRecognitionTaskHintDictation;
+        if (@available(iOS 13.0, *)) {
+            request.requiresOnDeviceRecognition = NO;
+        }
+    } else {
+        request.taskHint = SFSpeechRecognitionTaskHintSearch;
+        if (@available(iOS 13.0, *)) {
+            request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition;
+        }
+    }
 
     // Обновляем ПЕРЕД созданием task: буферы от tap сразу идут в новый request
     self.recognitionRequest = request;
@@ -247,12 +271,13 @@ static NSArray<NSString *> *kCancelKeywords;
     NSInteger generation = ++self.taskGeneration;
     __weak typeof(self) weakSelf = self;
 
-    NSLog(@"[TARSHotword] Создаём recognition task (gen %ld, onDevice=%d, recognizer=%@)",
+    NSLog(@"[TARSHotword] Создаём recognition task (gen %ld, onDevice=%d, recognizer=%@, available=%d)",
           (long)generation,
           (int)request.requiresOnDeviceRecognition,
-          self.speechRecognizer ? @"OK" : @"nil");
+          recognizer ? @"OK" : @"nil",
+          (int)(recognizer.isAvailable));
 
-    self.recognitionTask = [self.speechRecognizer recognitionTaskWithRequest:self.recognitionRequest
+    self.recognitionTask = [recognizer recognitionTaskWithRequest:self.recognitionRequest
                                                                resultHandler:^(SFSpeechRecognitionResult *result,
                                                                                NSError *taskError) {
         if (!weakSelf || weakSelf.taskGeneration != generation) return;
