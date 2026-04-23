@@ -7,18 +7,22 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		AA1313852E2F904500B03938 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = AA1313782E2F904500B03938 /* AppDelegate.m */; };
 		AA1313862E2F904500B03938 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = AA13137D2E2F904500B03938 /* main.m */; };
-		AA1313882E2F904500B03938 /* ViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = AA1313832E2F904500B03938 /* ViewController.m */; };
+		BB00000200000002AA000001 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000002AA000001 /* AppDelegate.m */; };
+		BB00000200000004AA000001 /* SceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000004AA000001 /* SceneDelegate.m */; };
+		BB00000200000006AA000001 /* GatewayResponse.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000006AA000001 /* GatewayResponse.m */; };
+		BB00000200000008AA000001 /* GlassesCommand.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000008AA000001 /* GlassesCommand.m */; };
+		BB0000020000000AAA000001 /* BluetoothManager.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000AAA000001 /* BluetoothManager.m */; };
+		BB0000020000000CAA000001 /* GatewayService.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000CAA000001 /* GatewayService.m */; };
+		BB0000020000000EAA000001 /* GlassesSDKWrapper.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000EAA000001 /* GlassesSDKWrapper.m */; };
+		BB00000200000010AA000001 /* TARSHotwordDetector.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000FAA000001 /* TARSHotwordDetector.m */; };
+		BB00000200000012AA000001 /* TTSService.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000012AA000001 /* TTSService.m */; };
+		BB00000200000014AA000001 /* MainViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000014AA000001 /* MainViewController.m */; };
+		BB00000200000016AA000001 /* SettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000016AA000001 /* SettingsViewController.m */; };
 		AA1313892E2F904500B03938 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA1313792E2F904500B03938 /* Assets.xcassets */; };
 		AA13138B2E2F904500B03938 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA13137C2E2F904500B03938 /* LaunchScreen.storyboard */; };
-		AA1313BC2E2F9E9800B03938 /* QCCentralManager.m in Sources */ = {isa = PBXBuildFile; fileRef = AA1313BB2E2F9E9800B03938 /* QCCentralManager.m */; };
-		AA1316AF2E2FBA0400B03938 /* QCScanViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = AA1316AE2E2FBA0400B03938 /* QCScanViewController.m */; };
 		AA14CD5E2EE1965300426673 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA14CD5D2EE1965300426673 /* Foundation.framework */; };
 		AA90871D2E50E7D0006703ED /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA90871C2E50E7D0006703ED /* UIKit.framework */; };
-		AAC3CB872E50225900CDB083 /* test.opus in Resources */ = {isa = PBXBuildFile; fileRef = AAC3CB862E50225900CDB083 /* test.opus */; };
-		AACF229B2F1497D70075FBDD /* QCSDKHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = AACF229A2F1497D70075FBDD /* QCSDKHelper.m */; };
-		AACF229E2F149B2C0075FBDD /* QCAIChatOpusDecoder.m in Sources */ = {isa = PBXBuildFile; fileRef = AACF229D2F149B2B0075FBDD /* QCAIChatOpusDecoder.m */; };
 		AACF22AD2F14D10C0075FBDD /* QCSDK.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AAC3CB752E5019E800CDB083 /* QCSDK.framework */; };
 		AACF22AE2F14D10C0075FBDD /* QCSDK.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = AAC3CB752E5019E800CDB083 /* QCSDK.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		AACF22B02F14D10D0075FBDD /* JLLogHelper.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AACF22A02F14D0260075FBDD /* JLLogHelper.framework */; };
@@ -45,27 +49,36 @@
 
 /* Begin PBXFileReference section */
 		AA1313572E2F903500B03938 /* QCSDKDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QCSDKDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		AA1313772E2F904500B03938 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
-		AA1313782E2F904500B03938 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
+		BB00000100000001AA000001 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
+		BB00000100000002AA000001 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
+		BB00000100000003AA000001 /* SceneDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SceneDelegate.h; sourceTree = "<group>"; };
+		BB00000100000004AA000001 /* SceneDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SceneDelegate.m; sourceTree = "<group>"; };
+		BB00000100000005AA000001 /* GatewayResponse.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GatewayResponse.h; sourceTree = "<group>"; };
+		BB00000100000006AA000001 /* GatewayResponse.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = GatewayResponse.m; sourceTree = "<group>"; };
+		BB00000100000007AA000001 /* GlassesCommand.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GlassesCommand.h; sourceTree = "<group>"; };
+		BB00000100000008AA000001 /* GlassesCommand.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = GlassesCommand.m; sourceTree = "<group>"; };
+		BB00000100000009AA000001 /* BluetoothManager.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = BluetoothManager.h; sourceTree = "<group>"; };
+		BB0000010000000AAA000001 /* BluetoothManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = BluetoothManager.m; sourceTree = "<group>"; };
+		BB0000010000000BAA000001 /* GatewayService.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GatewayService.h; sourceTree = "<group>"; };
+		BB0000010000000CAA000001 /* GatewayService.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = GatewayService.m; sourceTree = "<group>"; };
+		BB0000010000000DAA000001 /* GlassesSDKWrapper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GlassesSDKWrapper.h; sourceTree = "<group>"; };
+		BB0000010000000EAA000001 /* GlassesSDKWrapper.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = GlassesSDKWrapper.m; sourceTree = "<group>"; };
+		BB0000010000000FAA000001 /* TARSHotwordDetector.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TARSHotwordDetector.m; sourceTree = "<group>"; };
+		BB00000100000010AA000001 /* TARSHotwordDetector.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TARSHotwordDetector.h; sourceTree = "<group>"; };
+		BB00000100000011AA000001 /* TTSService.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TTSService.h; sourceTree = "<group>"; };
+		BB00000100000012AA000001 /* TTSService.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TTSService.m; sourceTree = "<group>"; };
+		BB00000100000013AA000001 /* MainViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MainViewController.h; sourceTree = "<group>"; };
+		BB00000100000014AA000001 /* MainViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MainViewController.m; sourceTree = "<group>"; };
+		BB00000100000015AA000001 /* SettingsViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SettingsViewController.h; sourceTree = "<group>"; };
+		BB00000100000016AA000001 /* SettingsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SettingsViewController.m; sourceTree = "<group>"; };
 		AA1313792E2F904500B03938 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA13137A2E2F904500B03938 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA13137B2E2F904500B03938 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		AA13137D2E2F904500B03938 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
-		AA1313822E2F904500B03938 /* ViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ViewController.h; sourceTree = "<group>"; };
-		AA1313832E2F904500B03938 /* ViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ViewController.m; sourceTree = "<group>"; };
-		AA1313BA2E2F9E9800B03938 /* QCCentralManager.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = QCCentralManager.h; sourceTree = "<group>"; };
-		AA1313BB2E2F9E9800B03938 /* QCCentralManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = QCCentralManager.m; sourceTree = "<group>"; };
-		AA1316AD2E2FBA0400B03938 /* QCScanViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = QCScanViewController.h; sourceTree = "<group>"; };
-		AA1316AE2E2FBA0400B03938 /* QCScanViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = QCScanViewController.m; sourceTree = "<group>"; };
 		AA14CD5D2EE1965300426673 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		AA90871C2E50E7D0006703ED /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
 		AAC3CB442E49D7F900CDB083 /* QCSDKDemo.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QCSDKDemo.entitlements; sourceTree = "<group>"; };
 		AAC3CB752E5019E800CDB083 /* QCSDK.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QCSDK.framework; path = SDK/QCSDK.framework; sourceTree = "<group>"; };
-		AAC3CB862E50225900CDB083 /* test.opus */ = {isa = PBXFileReference; lastKnownFileType = file; path = test.opus; sourceTree = "<group>"; };
-		AACF22992F1497D70075FBDD /* QCSDKHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = QCSDKHelper.h; sourceTree = "<group>"; };
-		AACF229A2F1497D70075FBDD /* QCSDKHelper.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = QCSDKHelper.m; sourceTree = "<group>"; };
-		AACF229C2F149B2B0075FBDD /* QCAIChatOpusDecoder.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = QCAIChatOpusDecoder.h; sourceTree = "<group>"; };
-		AACF229D2F149B2B0075FBDD /* QCAIChatOpusDecoder.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = QCAIChatOpusDecoder.m; sourceTree = "<group>"; };
 		AACF22A02F14D0260075FBDD /* JLLogHelper.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JLLogHelper.framework; path = SDK/JLLogHelper.framework; sourceTree = "<group>"; };
 		AACF22A12F14D0260075FBDD /* JLAudioUnitKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JLAudioUnitKit.framework; path = SDK/JLAudioUnitKit.framework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -90,6 +103,7 @@
 			isa = PBXGroup;
 			children = (
 				AA1313842E2F904500B03938 /* QCSDKDemo */,
+				BB00000300000001AA000001 /* SmartGlasses */,
 				AA13138D2E2F915600B03938 /* Frameworks */,
 				AA1313582E2F903500B03938 /* Products */,
 			);
@@ -107,19 +121,6 @@
 			isa = PBXGroup;
 			children = (
 				AAC3CB442E49D7F900CDB083 /* QCSDKDemo.entitlements */,
-				AA1313772E2F904500B03938 /* AppDelegate.h */,
-				AA1313782E2F904500B03938 /* AppDelegate.m */,
-				AA1313822E2F904500B03938 /* ViewController.h */,
-				AA1313832E2F904500B03938 /* ViewController.m */,
-				AACF22992F1497D70075FBDD /* QCSDKHelper.h */,
-				AACF229A2F1497D70075FBDD /* QCSDKHelper.m */,
-				AACF229C2F149B2B0075FBDD /* QCAIChatOpusDecoder.h */,
-				AACF229D2F149B2B0075FBDD /* QCAIChatOpusDecoder.m */,
-				AA1313BA2E2F9E9800B03938 /* QCCentralManager.h */,
-				AA1313BB2E2F9E9800B03938 /* QCCentralManager.m */,
-				AA1316AD2E2FBA0400B03938 /* QCScanViewController.h */,
-				AA1316AE2E2FBA0400B03938 /* QCScanViewController.m */,
-				AAC3CB862E50225900CDB083 /* test.opus */,
 				AA1313792E2F904500B03938 /* Assets.xcassets */,
 				AA13137A2E2F904500B03938 /* Info.plist */,
 				AA13137C2E2F904500B03938 /* LaunchScreen.storyboard */,
@@ -138,6 +139,59 @@
 				AAC3CB752E5019E800CDB083 /* QCSDK.framework */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		BB00000300000001AA000001 /* SmartGlasses */ = {
+			isa = PBXGroup;
+			children = (
+				BB00000100000001AA000001 /* AppDelegate.h */,
+				BB00000100000002AA000001 /* AppDelegate.m */,
+				BB00000100000003AA000001 /* SceneDelegate.h */,
+				BB00000100000004AA000001 /* SceneDelegate.m */,
+				BB00000300000002AA000001 /* Models */,
+				BB00000300000003AA000001 /* Services */,
+				BB00000300000004AA000001 /* ViewControllers */,
+			);
+			path = SmartGlasses;
+			sourceTree = "<group>";
+		};
+		BB00000300000002AA000001 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				BB00000100000005AA000001 /* GatewayResponse.h */,
+				BB00000100000006AA000001 /* GatewayResponse.m */,
+				BB00000100000007AA000001 /* GlassesCommand.h */,
+				BB00000100000008AA000001 /* GlassesCommand.m */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		BB00000300000003AA000001 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				BB00000100000009AA000001 /* BluetoothManager.h */,
+				BB0000010000000AAA000001 /* BluetoothManager.m */,
+				BB0000010000000BAA000001 /* GatewayService.h */,
+				BB0000010000000CAA000001 /* GatewayService.m */,
+				BB0000010000000DAA000001 /* GlassesSDKWrapper.h */,
+				BB0000010000000EAA000001 /* GlassesSDKWrapper.m */,
+				BB00000100000010AA000001 /* TARSHotwordDetector.h */,
+				BB0000010000000FAA000001 /* TARSHotwordDetector.m */,
+				BB00000100000011AA000001 /* TTSService.h */,
+				BB00000100000012AA000001 /* TTSService.m */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		BB00000300000004AA000001 /* ViewControllers */ = {
+			isa = PBXGroup;
+			children = (
+				BB00000100000013AA000001 /* MainViewController.h */,
+				BB00000100000014AA000001 /* MainViewController.m */,
+				BB00000100000015AA000001 /* SettingsViewController.h */,
+				BB00000100000016AA000001 /* SettingsViewController.m */,
+			);
+			path = ViewControllers;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -203,7 +257,6 @@
 			files = (
 				AA1313892E2F904500B03938 /* Assets.xcassets in Resources */,
 				AA13138B2E2F904500B03938 /* LaunchScreen.storyboard in Resources */,
-				AAC3CB872E50225900CDB083 /* test.opus in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -214,13 +267,18 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AA1313852E2F904500B03938 /* AppDelegate.m in Sources */,
-				AA1313BC2E2F9E9800B03938 /* QCCentralManager.m in Sources */,
-				AACF229B2F1497D70075FBDD /* QCSDKHelper.m in Sources */,
-				AACF229E2F149B2C0075FBDD /* QCAIChatOpusDecoder.m in Sources */,
 				AA1313862E2F904500B03938 /* main.m in Sources */,
-				AA1313882E2F904500B03938 /* ViewController.m in Sources */,
-				AA1316AF2E2FBA0400B03938 /* QCScanViewController.m in Sources */,
+				BB00000200000002AA000001 /* AppDelegate.m in Sources */,
+				BB00000200000004AA000001 /* SceneDelegate.m in Sources */,
+				BB00000200000006AA000001 /* GatewayResponse.m in Sources */,
+				BB00000200000008AA000001 /* GlassesCommand.m in Sources */,
+				BB0000020000000AAA000001 /* BluetoothManager.m in Sources */,
+				BB0000020000000CAA000001 /* GatewayService.m in Sources */,
+				BB0000020000000EAA000001 /* GlassesSDKWrapper.m in Sources */,
+				BB00000200000010AA000001 /* TARSHotwordDetector.m in Sources */,
+				BB00000200000012AA000001 /* TTSService.m in Sources */,
+				BB00000200000014AA000001 /* MainViewController.m in Sources */,
+				BB00000200000016AA000001 /* SettingsViewController.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -252,6 +310,11 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)",
 					"$(PROJECT_DIR)/SDK",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/SmartGlasses/**",
+					"$(SRCROOT)/SDK/**",
 				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = QCSDKDemo/Info.plist;
@@ -290,6 +353,11 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)",
 					"$(PROJECT_DIR)/SDK",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/SmartGlasses/**",
+					"$(SRCROOT)/SDK/**",
 				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = QCSDKDemo/Info.plist;
