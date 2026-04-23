@@ -92,11 +92,14 @@ static NSArray<NSString *> *kCancelKeywords;
 #pragma mark - Управление
 
 - (void)startListening {
+    // Останавливаем текущий движок перед запуском нового — иначе _startEngine выйдет по guard
+    if (self.isListening) [self stopListening];
     self.isInCancelMode = NO;
     [self _startEngine];
 }
 
 - (void)startListeningForCancelWord {
+    if (self.isListening) [self stopListening];
     self.isInCancelMode = YES;
     [self _startEngine];
 }
