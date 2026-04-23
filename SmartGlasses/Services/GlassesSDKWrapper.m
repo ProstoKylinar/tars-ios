@@ -51,6 +51,15 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 /// Отложенный блок активации голоса (700мс после хотворда) — можно отменить при teardown
 @property (nonatomic, copy, nullable) dispatch_block_t pendingVoiceActivation;
 
+/// Таймер тишины: вызывает SpeechRecognitionStop когда 1.5с нет новых Opus-фреймов
+@property (nonatomic, copy, nullable) dispatch_block_t voiceSilenceTimeoutBlock;
+
+/// Таймер максимальной длины записи (10с)
+@property (nonatomic, copy, nullable) dispatch_block_t voiceMaxTimeoutBlock;
+
+/// YES — буфер уже обработан (защита от двойного вызова _finishVoiceRecording)
+@property (nonatomic, assign) BOOL voiceRecordingFinished;
+
 @end
 
 @implementation GlassesSDKWrapper
@@ -177,6 +186,8 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 - (void)teardownSDK {
     [self _cancelPendingVoiceActivation];
+    [self _cancelVoiceTimers];
+    self.voiceRecordingFinished = YES;
     [QCSDKManager shareInstance].delegate = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyRetrieveFinish object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyD2P object:nil];
@@ -236,6 +247,8 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 /// Отменяет текущую операцию — работает и во время HTTP-запроса, и во время TTS
 - (void)cancelCurrentOperation {
     [self _cancelPendingVoiceActivation];
+    [self _cancelVoiceTimers];
+    self.voiceRecordingFinished = YES;
     NSLog(@"[GlassesSDKWrapper] Прерывание текущей операции");
     if (self.currentMode == TARSRequestModeTranslate) {
         [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeTranslateStop
@@ -453,6 +466,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [self.voicePCMBuffer setLength:0];
     [self.recognitionTask cancel];
     self.recognitionTask = nil;
+    self.voiceRecordingFinished = NO;
 
     // QCSDK уже разбирает BLE-пакет и передаёт чистый Opus-фрейм без JL-заголовка
     JLOpusFormat *fmt = [JLOpusFormat defaultFormats];
@@ -469,12 +483,26 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
             [self.delegate glassesSDKWrapperDidStartProcessing];
         });
     }
+
+    // SDK не вызывает didFinishReceivingAIChatVoiceData автоматически — останавливаем
+    // сами: по тишине (1.5с без фреймов) или по таймауту (10с максимум).
+    [self _resetVoiceSilenceTimer];
+    __weak typeof(self) weakSelf = self;
+    dispatch_block_t maxBlock = dispatch_block_create(0, ^{
+        weakSelf.voiceMaxTimeoutBlock = nil;
+        [weakSelf _stopVoiceRecordingWithReason:@"max 10s"];
+    });
+    self.voiceMaxTimeoutBlock = maxBlock;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), maxBlock);
+
     NSLog(@"[GlassesSDKWrapper] Приём голоса с очков...");
 }
 
-/// Chunk Opus-данных от очков — декодируем в PCM
+/// Chunk Opus-данных от очков — декодируем в PCM и сбрасываем таймер тишины
 - (void)didReceiveAIChatVoiceOpusData:(NSData *)opusData {
     [self.opusDecoder opusDecoderInputData:opusData];
+    [self _resetVoiceSilenceTimer];
 }
 
 /// Chunk PCM-данных (если SDK уже декодировал Opus сам)
@@ -484,30 +512,10 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     }
 }
 
-/// Очки закончили запись — запускаем STT
+/// Очки закончили запись — SDK вызвал сам (если очки поддерживают VAD)
 - (void)didFinishReceivingAIChatVoiceData {
-    [self.opusDecoder opusOnRelease];
-    self.opusDecoder = nil;
-
-    NSLog(@"[GlassesSDKWrapper] Голос получен: %lu байт PCM", (unsigned long)self.voicePCMBuffer.length);
-
-    if (self.voicePCMBuffer.length == 0) {
-        NSLog(@"[GlassesSDKWrapper] Пустой буфер — отмена");
-        [self cancelCurrentOperation];
-        return;
-    }
-
-    // 16kHz 16-bit mono = 32000 байт/сек → 0.5 сек = 16000 байт.
-    // Запись короче — это хвост хотворда, игнорируем.
-    if (self.voicePCMBuffer.length < 16000) {
-        NSLog(@"[GlassesSDKWrapper] Слишком короткая запись (%lu байт) — пропускаем", (unsigned long)self.voicePCMBuffer.length);
-        [self cancelCurrentOperation];
-        return;
-    }
-
-    NSData *pcm = [self.voicePCMBuffer copy];
-    [self.voicePCMBuffer setLength:0];
-    [self transcribeGlassesPCM:pcm];
+    [self _cancelVoiceTimers];
+    [self _finishVoiceRecording];
 }
 
 /// JLOpusDecoderDelegate — накапливаем декодированный PCM
@@ -711,6 +719,76 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     // TTSService берёт управление; он вызовет ttsServiceDidFinishSpeaking когда закончит.
     // glassesSDKWrapperDidFinishProcessing намеренно НЕ вызываем здесь — только после TTS.
     [[TTSService shared] speakText:text];
+}
+
+/// Отменяет оба таймера записи голоса
+- (void)_cancelVoiceTimers {
+    if (self.voiceSilenceTimeoutBlock) {
+        dispatch_block_cancel(self.voiceSilenceTimeoutBlock);
+        self.voiceSilenceTimeoutBlock = nil;
+    }
+    if (self.voiceMaxTimeoutBlock) {
+        dispatch_block_cancel(self.voiceMaxTimeoutBlock);
+        self.voiceMaxTimeoutBlock = nil;
+    }
+}
+
+/// Сбрасывает таймер тишины: 1.5с после последнего Opus-фрейма → остановка записи
+- (void)_resetVoiceSilenceTimer {
+    if (self.voiceSilenceTimeoutBlock) {
+        dispatch_block_cancel(self.voiceSilenceTimeoutBlock);
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_block_t block = dispatch_block_create(0, ^{
+        weakSelf.voiceSilenceTimeoutBlock = nil;
+        [weakSelf _stopVoiceRecordingWithReason:@"тишина 1.5с"];
+    });
+    self.voiceSilenceTimeoutBlock = block;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), block);
+}
+
+/// Останавливает запись на очках и запускает обработку буфера
+- (void)_stopVoiceRecordingWithReason:(NSString *)reason {
+    [self _cancelVoiceTimers];
+    NSLog(@"[GlassesSDKWrapper] Завершение записи (%@)", reason);
+    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeSpeechRecognitionStop
+                           success:^{} fail:^(NSInteger __unused c){}];
+    // Небольшая задержка чтобы декодер успел обработать последние фреймы из очереди
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf _finishVoiceRecording];
+    });
+}
+
+/// Обрабатывает накопленный PCM-буфер — общая точка для всех путей завершения записи
+- (void)_finishVoiceRecording {
+    if (self.voiceRecordingFinished) return;
+    self.voiceRecordingFinished = YES;
+
+    [self.opusDecoder opusOnRelease];
+    self.opusDecoder = nil;
+
+    NSLog(@"[GlassesSDKWrapper] Голос получен: %lu байт PCM", (unsigned long)self.voicePCMBuffer.length);
+
+    if (self.voicePCMBuffer.length == 0) {
+        NSLog(@"[GlassesSDKWrapper] Пустой буфер — отмена");
+        [self cancelCurrentOperation];
+        return;
+    }
+
+    // 16kHz 16-bit mono = 32000 байт/сек → 0.5 сек = 16000 байт.
+    // Запись короче — хвост хотворда, игнорируем.
+    if (self.voicePCMBuffer.length < 16000) {
+        NSLog(@"[GlassesSDKWrapper] Слишком короткая запись (%lu байт) — пропускаем", (unsigned long)self.voicePCMBuffer.length);
+        [self cancelCurrentOperation];
+        return;
+    }
+
+    NSData *pcm = [self.voicePCMBuffer copy];
+    [self.voicePCMBuffer setLength:0];
+    [self transcribeGlassesPCM:pcm];
 }
 
 - (void)_cancelPendingVoiceActivation {
