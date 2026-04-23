@@ -29,6 +29,10 @@ static NSArray<NSString *> *kCancelKeywords;
 /// Время последней активации (защита от двойного срабатывания)
 @property (nonatomic, strong, nullable) NSDate *lastActivationTime;
 
+/// Номер поколения задачи распознавания — инкрементируется при каждом _startEngine.
+/// Позволяет resultHandler'у отклонять колбэки от предыдущих (уже отменённых) задач.
+@property (nonatomic, assign) NSInteger taskGeneration;
+
 @end
 
 @implementation TARSHotwordDetector
@@ -151,10 +155,16 @@ static NSArray<NSString *> *kCancelKeywords;
         [weakSelf.recognitionRequest appendAudioPCMBuffer:buffer];
     }];
 
+    // Инкрементируем поколение: любые колбэки с предыдущим номером — устаревшие
+    NSInteger generation = ++self.taskGeneration;
+
     // Запускаем задачу распознавания
     self.recognitionTask = [self.speechRecognizer recognitionTaskWithRequest:self.recognitionRequest
                                                                resultHandler:^(SFSpeechRecognitionResult *result,
                                                                                NSError *taskError) {
+        // Колбэк от отменённой или предыдущей задачи — игнорируем
+        if (!weakSelf || weakSelf.taskGeneration != generation) return;
+
         if (taskError) {
             NSLog(@"[TARSHotword] Ошибка распознавания: %@", taskError.localizedDescription);
             [weakSelf restartListening];
