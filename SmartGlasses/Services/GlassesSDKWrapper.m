@@ -515,7 +515,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [[TARSHotwordDetector shared] startListeningForCancelWord];
 
     switch (self.currentMode) {
-        case TARSRequestModeTranslate:
+        case TARSRequestModeTranslate: {
             [[GatewayService shared] translateText:text
                                           fromLang:@"auto"
                                             toLang:self.translateToLang
@@ -523,20 +523,23 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
                 [self handleServerResponse:translation error:error];
             }];
             break;
-        case TARSRequestModeWebSearch:
+        }
+        case TARSRequestModeWebSearch: {
             [[GatewayService shared] sendChatText:text
                                              mode:@"web_search"
                                        completion:^(NSString *answer, NSError *error) {
                 [self handleServerResponse:answer error:error];
             }];
             break;
-        default:
+        }
+        default: {
             [[GatewayService shared] sendChatText:text
                                              mode:@"chat"
                                        completion:^(NSString *answer, NSError *error) {
                 [self handleServerResponse:answer error:error];
             }];
             break;
+        }
     }
 }
 
