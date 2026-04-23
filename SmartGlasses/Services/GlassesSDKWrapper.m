@@ -16,6 +16,8 @@
 
 /// Ключ языка перевода в NSUserDefaults
 static NSString *const kTranslateLangKey = @"TARSTranslateTo";
+/// Ключ режима vision в NSUserDefaults
+static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 @interface GlassesSDKWrapper () <QCSDKManagerDelegate, TARSHotwordDetectorDelegate, TTSServiceDelegate>
 
@@ -53,10 +55,19 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
         NSString *savedLang = [[NSUserDefaults standardUserDefaults] stringForKey:kTranslateLangKey];
         _translateToLang = savedLang.length > 0 ? savedLang : @"ru";
 
+        _visionMode = (GlassesVisionMode)[[NSUserDefaults standardUserDefaults] integerForKey:kVisionModeKey];
+
         [TTSService shared].delegate = self;
         [TARSHotwordDetector shared].delegate = self;
     }
     return self;
+}
+
+#pragma mark - Сеттер visionMode
+
+- (void)setVisionMode:(GlassesVisionMode)visionMode {
+    _visionMode = visionMode;
+    [[NSUserDefaults standardUserDefaults] setInteger:visionMode forKey:kVisionModeKey];
 }
 
 #pragma mark - Публичные методы
@@ -190,9 +201,9 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
             break;
 
         case QCDeviceTouchActionDoubleTap:
-            // Сфотографировать + vision (blind mode)
+            // Сфотографировать + vision (режим берётся из настроек)
             [self setMode:TARSRequestModeVision];
-            self.pendingVisionMode = @"blind";
+            self.pendingVisionMode = (self.visionMode == GlassesVisionModeGeneral) ? @"general" : @"blind";
             [self.imageBuffer setLength:0];
             [QCSDKCmdCreator takeAIImageWithSharpnessLevel:QGAIImageSharpnessLevel3
                                                    success:^{ NSLog(@"[GlassesSDKWrapper] Фото инициировано"); }
