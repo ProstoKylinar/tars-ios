@@ -85,15 +85,9 @@
     [self.discoveredPeripherals removeAllObjects];
     self.connectionState = BluetoothConnectionStateScanning;
 
-    // Фильтруем по UUID сервисов QCSDK — подключаемся только к совместимым очкам
-    NSMutableArray *uuids = [NSMutableArray array];
-    if (QCSDKSERVERUUID1.length > 0) [uuids addObject:[CBUUID UUIDWithString:QCSDKSERVERUUID1]];
-    if (QCSDKSERVERUUID2.length > 0) [uuids addObject:[CBUUID UUIDWithString:QCSDKSERVERUUID2]];
-
     NSDictionary *scanOptions = @{CBCentralManagerScanOptionAllowDuplicatesKey: @NO};
-    [self.centralManager scanForPeripheralsWithServices:(uuids.count > 0 ? uuids : nil)
-                                               options:scanOptions];
-    NSLog(@"[TARSBluetoothManager] Сканирование с фильтром QCSDK UUID: %@", uuids);
+    [self.centralManager scanForPeripheralsWithServices:nil options:scanOptions];
+    NSLog(@"[TARSBluetoothManager] Начато сканирование Bluetooth-устройств");
 
     NSLog(@"[TARSBluetoothManager] Начато сканирование Bluetooth-устройств");
 
