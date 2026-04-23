@@ -117,36 +117,44 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     });
 }
 
-/// Последовательно инициализирует очки: wakeup → время → MAC → авторизация
+/// Последовательно инициализирует очки: время → MAC → авторизация
 - (void)initializeGlassesSequentially {
-    // Шаг 1: включаем голосовой wakeup
-    [QCSDKCmdCreator setVoiceWakeup:YES finished:^(BOOL success, NSError *error, id result) {
-        NSLog(@"[GlassesSDKWrapper] VoiceWakeup: %@", success ? @"включён" : @"ошибка");
+    // Подписываемся на сырые D2P-данные от очков для диагностики жестов
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onRawD2PData:)
+                                                 name:OdmNotifyD2P
+                                               object:nil];
 
-        // Шаг 2: синхронизируем время
-        [QCSDKCmdCreator setupDeviceDateTime:^(BOOL s, NSError *e) {
-            NSLog(@"[GlassesSDKWrapper] Время: %@", s ? @"синхронизировано" : @"ошибка");
+    // Шаг 1: синхронизируем время
+    [QCSDKCmdCreator setupDeviceDateTime:^(BOOL s, NSError *e) {
+        NSLog(@"[GlassesSDKWrapper] Время: %@", s ? @"синхронизировано" : @"ошибка");
 
-            // Шаг 3: получаем MAC → авторизация на сервере
-            [QCSDKCmdCreator getDeviceMacAddressSuccess:^(NSString *macAddress) {
-                if (!macAddress) return;
-                [[GatewayService shared] authenticateDeviceId:macAddress
-                                                   completion:^(NSString *token, NSError *err) {
-                    if (token) {
-                        NSLog(@"[GlassesSDKWrapper] Авторизация успешна");
-                    } else {
-                        NSLog(@"[GlassesSDKWrapper] Ошибка авторизации: %@", err.localizedDescription);
-                    }
-                }];
-            } fail:^{
-                NSLog(@"[GlassesSDKWrapper] Не удалось получить MAC-адрес");
+        // Шаг 2: получаем MAC → авторизация на сервере
+        [QCSDKCmdCreator getDeviceMacAddressSuccess:^(NSString *macAddress) {
+            if (!macAddress) return;
+            [[GatewayService shared] authenticateDeviceId:macAddress
+                                               completion:^(NSString *token, NSError *err) {
+                if (token) {
+                    NSLog(@"[GlassesSDKWrapper] Авторизация успешна");
+                } else {
+                    NSLog(@"[GlassesSDKWrapper] Ошибка авторизации: %@", err.localizedDescription);
+                }
             }];
+        } fail:^{
+            NSLog(@"[GlassesSDKWrapper] Не удалось получить MAC-адрес");
         }];
     }];
 }
 
+/// Диагностика: логируем все сырые BLE-данные от очков (D2P)
+- (void)onRawD2PData:(NSNotification *)notification {
+    NSData *data = notification.userInfo[OdmNotifyD2PDataKey];
+    NSLog(@"[GlassesSDKWrapper] D2P raw: %@", data);
+}
+
 - (void)teardownSDK {
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyRetrieveFinish object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyD2P object:nil];
     [[TARSHotwordDetector shared] stopListening];
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
