@@ -36,6 +36,9 @@ static NSArray<NSString *> *kCancelKeywords;
 /// Позволяет resultHandler'у отклонять колбэки от предыдущих (уже отменённых) задач.
 @property (nonatomic, assign) NSInteger taskGeneration;
 
+/// Таймаут query-режима: если пользователь молчит >8с — возвращаем пустую строку
+@property (nonatomic, copy, nullable) dispatch_block_t queryTimeoutBlock;
+
 @end
 
 @implementation TARSHotwordDetector
@@ -210,6 +213,11 @@ static NSArray<NSString *> *kCancelKeywords;
                 NSLog(@"[TARSHotword] Query транскрипция: '%@'", text);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (weakSelf.taskGeneration != generation) return;
+                    // Отменяем таймаут — речь получена вовремя
+                    if (weakSelf.queryTimeoutBlock) {
+                        dispatch_block_cancel(weakSelf.queryTimeoutBlock);
+                        weakSelf.queryTimeoutBlock = nil;
+                    }
                     [weakSelf stopListening];
                     if ([weakSelf.delegate respondsToSelector:@selector(queryTranscribed:)]) {
                         [weakSelf.delegate queryTranscribed:text];
@@ -232,10 +240,32 @@ static NSArray<NSString *> *kCancelKeywords;
     self.isListening = YES;
     NSString *modeLabel = self.isInQueryMode ? @"query-режим" : (self.isInCancelMode ? @"cancel-режим" : @"hotword ТАРС");
     NSLog(@"[TARSHotword] Начал слушать (%@)", modeLabel);
+
+    // В query-режиме запускаем таймаут: если пользователь ничего не сказал за 8с →
+    // возвращаем пустую строку, чтобы GlassesSDKWrapper снял isBusy и перезапустил hotword.
+    if (self.isInQueryMode) {
+        NSInteger queryGeneration = generation;
+        dispatch_block_t timeoutBlock = dispatch_block_create(0, ^{
+            if (!weakSelf || weakSelf.taskGeneration != queryGeneration) return;
+            NSLog(@"[TARSHotword] Query-таймаут: нет речи 8с → пустой результат");
+            [weakSelf stopListening];
+            if ([weakSelf.delegate respondsToSelector:@selector(queryTranscribed:)]) {
+                [weakSelf.delegate queryTranscribed:@""];
+            }
+        });
+        self.queryTimeoutBlock = timeoutBlock;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), timeoutBlock);
+    }
 }
 
 - (void)stopListening {
     if (!self.isListening) return;
+
+    if (self.queryTimeoutBlock) {
+        dispatch_block_cancel(self.queryTimeoutBlock);
+        self.queryTimeoutBlock = nil;
+    }
 
     [self.audioEngine stop];
     [self.audioEngine.inputNode removeTapOnBus:0];

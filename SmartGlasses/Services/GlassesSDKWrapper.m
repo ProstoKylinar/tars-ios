@@ -16,6 +16,7 @@
 #import <QCSDK/OdmBleConstants.h>
 #import <Speech/Speech.h>
 #import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
 
 /// Ключ языка перевода в NSUserDefaults
 static NSString *const kTranslateLangKey = @"TARSTranslateTo";
@@ -481,8 +482,12 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 - (void)hotwordDetected {
     NSLog(@"[GlassesSDKWrapper] Hotword 'ТАРС' обнаружен");
     [self setMode:TARSRequestModeChat];
-    // Задержка 700мс: хвост слова "ТАРС" с микрофона очков успевает затихнуть,
-    // иначе очки захватывают его в запись и сразу шлют как "запрос".
+
+    // Короткий звуковой сигнал — пользователь понимает что можно говорить запрос
+    AudioServicesPlaySystemSound(1057);
+
+    // Задержка 700мс: хвост слова "ТАРС" с микрофона успевает затихнуть,
+    // иначе он попадает в начало query-записи.
     // Блок сохраняем — чтобы отменить если придёт teardown или cancelCurrentOperation.
     __weak typeof(self) weakSelf = self;
     dispatch_block_t block = dispatch_block_create(0, ^{
