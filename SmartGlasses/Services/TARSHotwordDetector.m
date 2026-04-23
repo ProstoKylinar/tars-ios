@@ -103,27 +103,24 @@ static NSArray<NSString *> *kCancelKeywords;
 #pragma mark - Управление
 
 - (void)startListening {
-    [self _cancelQueryTimeout];
+    [self stopListening];
+    // stopListening сбрасывает флаги — устанавливаем нужные после него
     self.isInCancelMode = NO;
     self.isInQueryMode = NO;
-    // Всегда полный рестарт: переиспользование работающего движка даёт пустой STT
-    [self stopListening];
     [self _startEngine];
 }
 
 - (void)startListeningForCancelWord {
-    [self _cancelQueryTimeout];
+    [self stopListening];
     self.isInCancelMode = YES;
     self.isInQueryMode = NO;
-    [self stopListening];
     [self _startEngine];
 }
 
 - (void)startListeningForQuery {
-    [self _cancelQueryTimeout];
+    [self stopListening];
     self.isInCancelMode = NO;
     self.isInQueryMode = YES;
-    [self stopListening];
     [self _startEngine];
     [self _scheduleQueryTimeout];
 }
