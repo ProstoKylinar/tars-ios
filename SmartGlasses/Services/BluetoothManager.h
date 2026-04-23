@@ -1,10 +1,10 @@
 //
-//  BluetoothManager.h
+//  TARSBluetoothManager.h
 //  SmartGlasses
 //
 //  Синглтон для управления Bluetooth-соединением с очками.
 //  Использует QCCentralManager из SDK для поиска и подключения к устройствам.
-//  Все события соединения передаются через протокол BluetoothManagerDelegate.
+//  Все события соединения передаются через протокол TARSBluetoothManagerDelegate.
 //
 
 #import <Foundation/Foundation.h>
@@ -21,7 +21,7 @@ typedef NS_ENUM(NSInteger, BluetoothConnectionState) {
     BluetoothConnectionStateDisconnecting = 4, ///< Отключение
 };
 
-@protocol BluetoothManagerDelegate <NSObject>
+@protocol TARSBluetoothManagerDelegate <NSObject>
 
 @optional
 
@@ -55,10 +55,10 @@ typedef NS_ENUM(NSInteger, BluetoothConnectionState) {
 @end
 
 /// Синглтон для управления BT-соединением с очками через QCSDK
-@interface BluetoothManager : NSObject
+@interface TARSBluetoothManager : NSObject
 
 /// Делегат для получения событий соединения
-@property (nonatomic, weak, nullable) id<BluetoothManagerDelegate> delegate;
+@property (nonatomic, weak, nullable) id<TARSBluetoothManagerDelegate> delegate;
 
 /// Текущее состояние соединения
 @property (nonatomic, assign, readonly) BluetoothConnectionState connectionState;

@@ -9,7 +9,7 @@
 
 #import "SceneDelegate.h"
 #import "MainViewController.h"
-#import "BluetoothManager.h"
+#import "TARSBluetoothManager.h"
 #import "GatewayService.h"
 #import "GlassesSDKWrapper.h"
 
@@ -31,7 +31,7 @@ willConnectToSession:(UISceneSession *)session
     MainViewController *mainVC = [[MainViewController alloc] init];
 
     // Внедряем зависимости через свойства (не через синглтоны в самом VC)
-    mainVC.bluetoothManager = [BluetoothManager shared];
+    mainVC.bluetoothManager = [TARSBluetoothManager shared];
     mainVC.gatewayService = [GatewayService shared];
     mainVC.glassesWrapper = [GlassesSDKWrapper shared];
 

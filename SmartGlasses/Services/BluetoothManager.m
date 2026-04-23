@@ -1,12 +1,12 @@
 //
-//  BluetoothManager.m
+//  TARSBluetoothManager.m
 //  SmartGlasses
 //
 //  Реализация синглтона управления Bluetooth-соединением с очками.
 //  Использует QCCentralManager из QCSDK для управления периферией.
 //
 
-#import "BluetoothManager.h"
+#import "TARSBluetoothManager.h"
 
 // Импортируем SDK очков — работаем только через обёртку, не из ViewControllers
 #import <QCSDK/QCSDKManager.h>
@@ -16,7 +16,7 @@
 // и импортироваться аналогично
 // #import "QCCentralManager.h"
 
-@interface BluetoothManager () <CBCentralManagerDelegate>
+@interface TARSBluetoothManager () <CBCentralManagerDelegate>
 
 /// Центральный менеджер CoreBluetooth (используем напрямую, т.к. QCCentralManager — в demo)
 @property (nonatomic, strong) CBCentralManager *centralManager;
@@ -38,15 +38,15 @@
 
 @end
 
-@implementation BluetoothManager
+@implementation TARSBluetoothManager
 
 #pragma mark - Синглтон
 
 + (instancetype)shared {
-    static BluetoothManager *_instance = nil;
+    static TARSBluetoothManager *_instance = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        _instance = [[BluetoothManager alloc] init];
+        _instance = [[TARSBluetoothManager alloc] init];
     });
     return _instance;
 }
@@ -77,7 +77,7 @@
 
 - (void)startScanning {
     if (!self.isBluetoothAvailable) {
-        NSLog(@"[BluetoothManager] Bluetooth недоступен — сканирование невозможно");
+        NSLog(@"[TARSBluetoothManager] Bluetooth недоступен — сканирование невозможно");
         return;
     }
 
@@ -88,7 +88,7 @@
     NSDictionary *scanOptions = @{CBCentralManagerScanOptionAllowDuplicatesKey: @NO};
     [self.centralManager scanForPeripheralsWithServices:nil options:scanOptions];
 
-    NSLog(@"[BluetoothManager] Начато сканирование Bluetooth-устройств");
+    NSLog(@"[TARSBluetoothManager] Начато сканирование Bluetooth-устройств");
 
     // Автоматическая остановка сканирования через 30 секунд
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30.0 * NSEC_PER_SEC)),
@@ -103,12 +103,12 @@
     if (self.connectionState == BluetoothConnectionStateScanning) {
         self.connectionState = BluetoothConnectionStateDisconnected;
     }
-    NSLog(@"[BluetoothManager] Сканирование остановлено");
+    NSLog(@"[TARSBluetoothManager] Сканирование остановлено");
 }
 
 - (void)connect:(CBPeripheral *)peripheral {
     if (!peripheral) {
-        NSLog(@"[BluetoothManager] Ошибка: попытка подключения к nil-периферии");
+        NSLog(@"[TARSBluetoothManager] Ошибка: попытка подключения к nil-периферии");
         return;
     }
 
@@ -122,30 +122,30 @@
     };
     [self.centralManager connectPeripheral:peripheral options:connectOptions];
 
-    NSLog(@"[BluetoothManager] Подключение к устройству: %@", peripheral.name ?: @"(без имени)");
+    NSLog(@"[TARSBluetoothManager] Подключение к устройству: %@", peripheral.name ?: @"(без имени)");
 }
 
 - (void)disconnect {
     if (!self.connectedPeripheral) {
-        NSLog(@"[BluetoothManager] Нет подключённого устройства для отключения");
+        NSLog(@"[TARSBluetoothManager] Нет подключённого устройства для отключения");
         return;
     }
 
     self.connectionState = BluetoothConnectionStateDisconnecting;
     [self.centralManager cancelPeripheralConnection:self.connectedPeripheral];
 
-    NSLog(@"[BluetoothManager] Отключение от устройства: %@", self.connectedPeripheral.name ?: @"(без имени)");
+    NSLog(@"[TARSBluetoothManager] Отключение от устройства: %@", self.connectedPeripheral.name ?: @"(без имени)");
 }
 
 - (void)sendData:(NSData *)data {
     if (!self.isConnected) {
-        NSLog(@"[BluetoothManager] Ошибка: отправка данных невозможна — нет соединения");
+        NSLog(@"[TARSBluetoothManager] Ошибка: отправка данных невозможна — нет соединения");
         return;
     }
 
     // Передача данных осуществляется через QCSDKManager, который управляет
     // GATT-характеристиками подключённого периферийного устройства
-    NSLog(@"[BluetoothManager] Отправка данных (%lu байт) на очки", (unsigned long)data.length);
+    NSLog(@"[TARSBluetoothManager] Отправка данных (%lu байт) на очки", (unsigned long)data.length);
 
     // TODO: Реализовать через QCSDKManager или соответствующую GATT-характеристику
     // при наличии конкретного UUID write-характеристики из документации SDK
@@ -159,22 +159,22 @@
     switch (central.state) {
         case CBManagerStatePoweredOn:
             available = YES;
-            NSLog(@"[BluetoothManager] Bluetooth включён");
+            NSLog(@"[TARSBluetoothManager] Bluetooth включён");
             break;
         case CBManagerStatePoweredOff:
-            NSLog(@"[BluetoothManager] Bluetooth выключен");
+            NSLog(@"[TARSBluetoothManager] Bluetooth выключен");
             break;
         case CBManagerStateUnauthorized:
-            NSLog(@"[BluetoothManager] Bluetooth: нет разрешения");
+            NSLog(@"[TARSBluetoothManager] Bluetooth: нет разрешения");
             break;
         case CBManagerStateUnsupported:
-            NSLog(@"[BluetoothManager] Bluetooth не поддерживается устройством");
+            NSLog(@"[TARSBluetoothManager] Bluetooth не поддерживается устройством");
             break;
         case CBManagerStateResetting:
-            NSLog(@"[BluetoothManager] Bluetooth сбрасывается");
+            NSLog(@"[TARSBluetoothManager] Bluetooth сбрасывается");
             break;
         default:
-            NSLog(@"[BluetoothManager] Bluetooth: неизвестное состояние");
+            NSLog(@"[TARSBluetoothManager] Bluetooth: неизвестное состояние");
             break;
     }
 
@@ -201,7 +201,7 @@
     }
 
     [self.discoveredPeripherals addObject:peripheral];
-    NSLog(@"[BluetoothManager] Обнаружено устройство: %@ (RSSI: %@)", peripheral.name, RSSI);
+    NSLog(@"[TARSBluetoothManager] Обнаружено устройство: %@ (RSSI: %@)", peripheral.name, RSSI);
 
     if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidDiscoverPeripherals:)]) {
         [self.delegate bluetoothManagerDidDiscoverPeripherals:[self.discoveredPeripherals copy]];
@@ -217,13 +217,13 @@
     // Регистрируем периферию в SDK для полноценной работы
     [[QCSDKManager shareInstance] addPeripheral:peripheral finished:^(BOOL success) {
         if (success) {
-            NSLog(@"[BluetoothManager] Очки успешно добавлены в QCSDKManager");
+            NSLog(@"[TARSBluetoothManager] Очки успешно добавлены в QCSDKManager");
         } else {
-            NSLog(@"[BluetoothManager] Ошибка добавления очков в QCSDKManager");
+            NSLog(@"[TARSBluetoothManager] Ошибка добавления очков в QCSDKManager");
         }
     }];
 
-    NSLog(@"[BluetoothManager] Подключено к устройству: %@", peripheral.name ?: @"(без имени)");
+    NSLog(@"[TARSBluetoothManager] Подключено к устройству: %@", peripheral.name ?: @"(без имени)");
 
     if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidConnect)]) {
         [self.delegate bluetoothManagerDidConnect];
@@ -245,9 +245,9 @@ didDisconnectPeripheral:(CBPeripheral *)peripheral
     [[QCSDKManager shareInstance] removePeripheral:peripheral];
 
     if (error) {
-        NSLog(@"[BluetoothManager] Неожиданное отключение: %@", error.localizedDescription);
+        NSLog(@"[TARSBluetoothManager] Неожиданное отключение: %@", error.localizedDescription);
     } else {
-        NSLog(@"[BluetoothManager] Устройство отключено");
+        NSLog(@"[TARSBluetoothManager] Устройство отключено");
     }
 
     if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidDisconnectWithError:)]) {
@@ -265,12 +265,12 @@ didFailToConnectPeripheral:(CBPeripheral *)peripheral
 
     self.connectionState = BluetoothConnectionStateDisconnected;
 
-    NSLog(@"[BluetoothManager] Ошибка подключения к %@: %@",
+    NSLog(@"[TARSBluetoothManager] Ошибка подключения к %@: %@",
           peripheral.name ?: @"(без имени)",
           error.localizedDescription ?: @"неизвестная ошибка");
 
     if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidFailWithError:)]) {
-        NSError *reportError = error ?: [NSError errorWithDomain:@"BluetoothManager"
+        NSError *reportError = error ?: [NSError errorWithDomain:@"TARSBluetoothManager"
                                                             code:-1
                                                         userInfo:@{NSLocalizedDescriptionKey: @"Не удалось подключиться к устройству"}];
         [self.delegate bluetoothManagerDidFailWithError:reportError];
@@ -280,7 +280,7 @@ didFailToConnectPeripheral:(CBPeripheral *)peripheral
 - (void)centralManager:(CBCentralManager *)central willRestoreState:(NSDictionary *)dict {
     // Восстановление состояния после фонового режима
     NSArray *peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey];
-    NSLog(@"[BluetoothManager] Восстановление состояния BT, устройств: %lu", (unsigned long)peripherals.count);
+    NSLog(@"[TARSBluetoothManager] Восстановление состояния BT, устройств: %lu", (unsigned long)peripherals.count);
 
     if (peripherals.count > 0) {
         self.connectedPeripheral = peripherals.firstObject;

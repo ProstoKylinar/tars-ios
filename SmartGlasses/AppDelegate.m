@@ -6,7 +6,7 @@
 //
 
 #import "AppDelegate.h"
-#import "BluetoothManager.h"
+#import "TARSBluetoothManager.h"
 #import "GatewayService.h"
 #import "GlassesSDKWrapper.h"
 #import "TTSService.h"
@@ -21,7 +21,7 @@
     NSLog(@"[AppDelegate] Запуск TARS");
 
     // Инициализируем синглтоны (порядок важен)
-    [BluetoothManager shared];
+    [TARSBluetoothManager shared];
     [GatewayService shared];
     [TTSService shared];
     [GlassesSDKWrapper shared];   // подписывается на TTSService и TARSHotwordDetector
