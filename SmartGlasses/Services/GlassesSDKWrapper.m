@@ -13,6 +13,7 @@
 #import <QCSDK/QCSDKManager.h>
 #import <QCSDK/QCSDKCmdCreator.h>
 #import <QCSDK/QCDFU_Utils.h>
+#import <QCSDK/OdmBleConstants.h>
 
 /// Ключ языка перевода в NSUserDefaults
 static NSString *const kTranslateLangKey = @"TARSTranslateTo";
@@ -57,6 +58,8 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
         _visionMode = (GlassesVisionMode)[[NSUserDefaults standardUserDefaults] integerForKey:kVisionModeKey];
 
+        // Делегат ставим сразу — не теряем события при любом порядке инициализации
+        [QCSDKManager shareInstance].delegate = self;
         [TTSService shared].delegate = self;
         [TARSHotwordDetector shared].delegate = self;
     }
@@ -73,7 +76,12 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 #pragma mark - Публичные методы
 
 - (void)setupSDK {
-    [QCSDKManager shareInstance].delegate = self;
+    // Подписываемся на уведомление о готовности BLE-характеристик.
+    // Все команды SDK должны выполняться ПОСЛЕ этого события, иначе провалятся.
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onBLERetrieveFinish:)
+                                                 name:OdmNotifyRetrieveFinish
+                                               object:nil];
 
     // Запрашиваем разрешения и запускаем hotword-детектор
     [[TARSHotwordDetector shared] requestPermissionsWithCompletion:^(BOOL granted) {
@@ -85,48 +93,63 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         }
     }];
 
-    // Включаем wakeup на очках (дополнительный триггер)
-    [QCSDKCmdCreator setVoiceWakeup:YES finished:^(BOOL success, NSError *error, id result) {
-        NSLog(@"[GlassesSDKWrapper] VoiceWakeup на очках: %@", success ? @"включён" : @"ошибка");
-    }];
-
-    // Синхронизируем время на очках
-    [QCSDKCmdCreator setupDeviceDateTime:^(BOOL success, NSError *error) {
-        NSLog(@"[GlassesSDKWrapper] Синхронизация времени: %@", success ? @"ок" : @"ошибка");
-    }];
-
-    // Получаем JWT-токен по MAC-адресу очков
-    [QCSDKCmdCreator getDeviceMacAddressSuccess:^(NSString *macAddress) {
-        if (macAddress) {
-            [[GatewayService shared] authenticateDeviceId:macAddress
-                                               completion:^(NSString *token, NSError *error) {
-                if (token) {
-                    NSLog(@"[GlassesSDKWrapper] Авторизация прошла успешно");
-                } else {
-                    NSLog(@"[GlassesSDKWrapper] Ошибка авторизации: %@", error.localizedDescription);
-                }
-            }];
-        }
-    } fail:^{
-        NSLog(@"[GlassesSDKWrapper] Не удалось получить MAC-адрес очков");
-    }];
-
-    NSLog(@"[GlassesSDKWrapper] SDK активирован");
+    NSLog(@"[GlassesSDKWrapper] SDK активирован, ожидаем готовности BLE-характеристик");
     if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidActivate)]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self.delegate glassesSDKWrapperDidActivate];
         });
     }
+
+    // Если характеристики уже готовы (уведомление успело прийти раньше) — инициализируем сразу
+    if ([QCSDKCmdCreator isPeripheralFreeNow]) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyRetrieveFinish object:nil];
+        NSLog(@"[GlassesSDKWrapper] Периферия уже свободна — инициализируем без ожидания");
+        [self initializeGlassesSequentially];
+    }
+}
+
+/// Вызывается когда QCSDK завершил обнаружение BLE-характеристик — теперь можно слать команды
+- (void)onBLERetrieveFinish:(NSNotification *)notification {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyRetrieveFinish object:nil];
+    NSLog(@"[GlassesSDKWrapper] BLE-характеристики готовы — инициализируем очки");
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self initializeGlassesSequentially];
+    });
+}
+
+/// Последовательно инициализирует очки: wakeup → время → MAC → авторизация
+- (void)initializeGlassesSequentially {
+    // Шаг 1: включаем голосовой wakeup
+    [QCSDKCmdCreator setVoiceWakeup:YES finished:^(BOOL success, NSError *error, id result) {
+        NSLog(@"[GlassesSDKWrapper] VoiceWakeup: %@", success ? @"включён" : @"ошибка");
+
+        // Шаг 2: синхронизируем время
+        [QCSDKCmdCreator setupDeviceDateTime:^(BOOL s, NSError *e) {
+            NSLog(@"[GlassesSDKWrapper] Время: %@", s ? @"синхронизировано" : @"ошибка");
+
+            // Шаг 3: получаем MAC → авторизация на сервере
+            [QCSDKCmdCreator getDeviceMacAddressSuccess:^(NSString *macAddress) {
+                if (!macAddress) return;
+                [[GatewayService shared] authenticateDeviceId:macAddress
+                                                   completion:^(NSString *token, NSError *err) {
+                    if (token) {
+                        NSLog(@"[GlassesSDKWrapper] Авторизация успешна");
+                    } else {
+                        NSLog(@"[GlassesSDKWrapper] Ошибка авторизации: %@", err.localizedDescription);
+                    }
+                }];
+            } fail:^{
+                NSLog(@"[GlassesSDKWrapper] Не удалось получить MAC-адрес");
+            }];
+        }];
+    }];
 }
 
 - (void)teardownSDK {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyRetrieveFinish object:nil];
     [[TARSHotwordDetector shared] stopListening];
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
-
-    if ([QCSDKManager shareInstance].delegate == self) {
-        [QCSDKManager shareInstance].delegate = nil;
-    }
 
     [self.imageBuffer setLength:0];
     self.isBusy = NO;
@@ -144,6 +167,17 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         NSLog(@"[GlassesSDKWrapper] Занят — игнорируем активацию");
         return;
     }
+
+    // Если периферия занята другой командой — повторим через 500 мс
+    if (![QCSDKCmdCreator isPeripheralFreeNow]) {
+        NSLog(@"[GlassesSDKWrapper] Периферия занята — повтор активации через 500 мс");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [self activateVoiceInput];
+        });
+        return;
+    }
+
     NSLog(@"[GlassesSDKWrapper] Активация голосового ввода (режим: %ld)", (long)self.currentMode);
     [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeSpeechRecognition
                            success:^{ NSLog(@"[GlassesSDKWrapper] Режим STT активирован"); }
