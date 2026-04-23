@@ -228,26 +228,23 @@ static NSArray<NSString *> *kCancelKeywords;
 
 #pragma mark - Приватные: recognition task
 
-/// Перезапускает recognition task не останавливая движок.
-/// Переустанавливает tap чтобы новые буферы шли в новый request.
+/// Перезапускает recognition task не останавливая движок и не трогая tap.
+/// Tap-блок читает self.recognitionRequest при каждом вызове — достаточно
+/// обновить указатель. Это устраняет "холодный старт" микрофона после
+/// removeTap/installTap, который занимает 1-3 секунды и глушит первые слова.
 - (void)_startNewTask {
-    // Завершаем старую задачу
     [self.recognitionRequest endAudio];
     [self.recognitionTask cancel];
-    self.recognitionRequest = nil;
     self.recognitionTask = nil;
 
-    // Переустанавливаем tap: блок в tap ссылается на self.recognitionRequest,
-    // поэтому нужен новый tap с новым request'ом
-    [self.audioEngine.inputNode removeTapOnBus:0];
-
-    self.recognitionRequest = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
+    SFSpeechAudioBufferRecognitionRequest *request = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
     if (@available(iOS 13.0, *)) {
-        self.recognitionRequest.requiresOnDeviceRecognition = self.speechRecognizer.supportsOnDeviceRecognition;
+        request.requiresOnDeviceRecognition = self.speechRecognizer.supportsOnDeviceRecognition;
     }
-    self.recognitionRequest.shouldReportPartialResults = YES;
+    request.shouldReportPartialResults = YES;
 
-    [self _installTap];
+    // Обновляем ПЕРЕД созданием task: буферы от tap сразу идут в новый request
+    self.recognitionRequest = request;
 
     NSInteger generation = ++self.taskGeneration;
     __weak typeof(self) weakSelf = self;
