@@ -4,6 +4,13 @@
 //
 //  Реализация детектора hotword "ТАРС" через SFSpeechRecognizer (on-device).
 //
+//  Принцип работы:
+//  - AVAudioEngine запускается ОДИН раз и живёт до явного stopListening.
+//  - При смене режима (hotword → query → hotword ...) только перезапускаем
+//    recognition task — движок и AVAudioSession не трогаем.
+//  - Это устраняет проблему нулевого формата inputNode на свежем движке
+//    и снижает нагрузку на rate-limit Apple SFSpeechRecognizer.
+//
 
 #import "TARSHotwordDetector.h"
 #import <Speech/Speech.h>
@@ -18,7 +25,7 @@ static NSArray<NSString *> *kCancelKeywords;
 @interface TARSHotwordDetector ()
 
 @property (nonatomic, strong) SFSpeechRecognizer *speechRecognizer;
-@property (nonatomic, strong) AVAudioEngine *audioEngine;
+@property (nonatomic, strong, nullable) AVAudioEngine *audioEngine;
 @property (nonatomic, strong, nullable) SFSpeechAudioBufferRecognitionRequest *recognitionRequest;
 @property (nonatomic, strong, nullable) SFSpeechRecognitionTask *recognitionTask;
 @property (nonatomic, assign) BOOL isListening;
@@ -32,7 +39,7 @@ static NSArray<NSString *> *kCancelKeywords;
 /// Время последней активации (защита от двойного срабатывания)
 @property (nonatomic, strong, nullable) NSDate *lastActivationTime;
 
-/// Номер поколения задачи распознавания — инкрементируется при каждом _startEngine.
+/// Номер поколения задачи распознавания — инкрементируется при каждом _startNewTask.
 /// Позволяет resultHandler'у отклонять колбэки от предыдущих (уже отменённых) задач.
 @property (nonatomic, assign) NSInteger taskGeneration;
 
@@ -47,10 +54,7 @@ static NSArray<NSString *> *kCancelKeywords;
 
 + (void)initialize {
     if (self == [TARSHotwordDetector class]) {
-        // Все варианты транскрипции слова "ТАРС" разными STT-движками
-        kTARSKeywords = @[@"тарс", @"tars", @"тар", @"tarс", @"tarс", @"тарc"];
-
-        // Слова отмены — проверяем когда запрос уже отправлен
+        kTARSKeywords = @[@"тарс", @"tars", @"тар", @"tarс", @"тарc"];
         kCancelKeywords = @[
             @"хватит", @"стоп", @"отмена", @"отмени", @"достаточно",
             @"остановись", @"прекрати", @"прекратить",
@@ -71,13 +75,10 @@ static NSArray<NSString *> *kCancelKeywords;
 - (instancetype)init {
     self = [super init];
     if (self) {
-        // Пробуем русскую локаль, fallback на английскую
         _speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"ru-RU"]];
         if (!_speechRecognizer || !_speechRecognizer.isAvailable) {
             _speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"en-US"]];
         }
-        // Движок пересоздаётся перед каждым запуском в _startEngine
-        _audioEngine = nil;
         _isListening = NO;
     }
     return self;
@@ -92,7 +93,6 @@ static NSArray<NSString *> *kCancelKeywords;
             dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
             return;
         }
-
         [[AVAudioSession sharedInstance] requestRecordPermission:^(BOOL granted) {
             NSLog(@"[TARSHotword] Разрешение микрофона: %@", granted ? @"да" : @"нет");
             dispatch_async(dispatch_get_main_queue(), ^{ completion(granted); });
@@ -103,29 +103,69 @@ static NSArray<NSString *> *kCancelKeywords;
 #pragma mark - Управление
 
 - (void)startListening {
-    // Останавливаем текущий движок перед запуском нового — иначе _startEngine выйдет по guard
-    if (self.isListening) [self stopListening];
+    [self _cancelQueryTimeout];
     self.isInCancelMode = NO;
-    [self _startEngine];
+    self.isInQueryMode = NO;
+
+    if (self.audioEngine.isRunning) {
+        // Движок уже работает — просто рестартуем recognition task
+        [self _startNewTask];
+    } else {
+        [self _startEngine];
+    }
 }
 
 - (void)startListeningForCancelWord {
-    if (self.isListening) [self stopListening];
+    [self _cancelQueryTimeout];
     self.isInCancelMode = YES;
     self.isInQueryMode = NO;
-    [self _startEngine];
+
+    if (self.audioEngine.isRunning) {
+        [self _startNewTask];
+    } else {
+        [self _startEngine];
+    }
 }
 
 - (void)startListeningForQuery {
-    if (self.isListening) [self stopListening];
+    [self _cancelQueryTimeout];
     self.isInCancelMode = NO;
     self.isInQueryMode = YES;
-    [self _startEngine];
+
+    if (self.audioEngine.isRunning) {
+        [self _startNewTask];
+    } else {
+        [self _startEngine];
+    }
+    [self _scheduleQueryTimeout];
 }
 
-/// Запускает аудиодвижок и задачу распознавания (общая логика для обоих режимов)
+- (void)stopListening {
+    if (!self.isListening && !(self.audioEngine.isRunning)) return;
+
+    [self _cancelQueryTimeout];
+
+    // Tap снимаем ДО остановки движка
+    [self.audioEngine.inputNode removeTapOnBus:0];
+    [self.audioEngine stop];
+    self.audioEngine = nil;
+
+    [self.recognitionRequest endAudio];
+    [self.recognitionTask cancel];
+    self.recognitionRequest = nil;
+    self.recognitionTask = nil;
+
+    self.isListening = NO;
+    self.isInCancelMode = NO;
+    self.isInQueryMode = NO;
+
+    NSLog(@"[TARSHotword] Остановил прослушивание");
+}
+
+#pragma mark - Приватные: движок
+
+/// Первичный запуск движка + сессии (вызывается только когда движок не запущен)
 - (void)_startEngine {
-    if (self.isListening) return;
     if (!self.speechRecognizer || !self.speechRecognizer.isAvailable) {
         NSLog(@"[TARSHotword] SFSpeechRecognizer недоступен");
         return;
@@ -133,9 +173,8 @@ static NSArray<NSString *> *kCancelKeywords;
 
     NSError *error = nil;
 
-    // Настраиваем аудиосессию.
-    // Без AllowBluetooth: BLE-очки не поддерживают HFP mic, эта опция только мешает
-    // маршрутизации и может направить ввод через BT вместо встроенного mic iPhone.
+    // Без AllowBluetooth: BLE-очки не поддерживают HFP mic, опция может
+    // перенаправить ввод через BT-устройство вместо встроенного mic.
     AVAudioSession *session = [AVAudioSession sharedInstance];
     [session setCategory:AVAudioSessionCategoryPlayAndRecord
              withOptions:AVAudioSessionCategoryOptionDefaultToSpeaker
@@ -150,148 +189,162 @@ static NSArray<NSString *> *kCancelKeywords;
         return;
     }
 
-    // Пересоздаём движок перед каждым запуском — после stop+removeTap
-    // inputNode.outputFormatForBus может вернуть некорректный формат на том же экземпляре,
-    // и аудиоданные перестают поступать в recognition request.
     self.audioEngine = [[AVAudioEngine alloc] init];
 
-    // Создаём запрос на распознавание.
-    // Предпочитаем on-device чтобы не гнать аудио в Apple, но только если модель скачана.
-    // Если нет — падаем на серверное распознавание, иначе task сразу фейлится с ошибкой.
+    // prepare() до installTap — инициализирует аудиожелезо, формат inputNode становится валидным
+    [self.audioEngine prepare];
+
+    // nil-формат: движок сам выбирает нативный формат железа (всегда корректный)
+    [self _installTap];
+
+    [self.audioEngine startAndReturnError:&error];
+    if (error) {
+        NSLog(@"[TARSHotword] Ошибка запуска AVAudioEngine: %@", error.localizedDescription);
+        [self.audioEngine.inputNode removeTapOnBus:0];
+        self.audioEngine = nil;
+        return;
+    }
+
+    self.isListening = YES;
+
+    // Запускаем первую recognition task
+    [self _startNewTask];
+
+    NSString *modeLabel = self.isInQueryMode ? @"query-режим" : (self.isInCancelMode ? @"cancel-режим" : @"hotword ТАРС");
+    NSLog(@"[TARSHotword] Движок запущен (%@)", modeLabel);
+}
+
+/// Устанавливает tap с nil-форматом — движок использует нативный формат железа
+- (void)_installTap {
+    __weak typeof(self) weakSelf = self;
+    [self.audioEngine.inputNode installTapOnBus:0
+                                    bufferSize:4096
+                                        format:nil
+                                         block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+        [weakSelf.recognitionRequest appendAudioPCMBuffer:buffer];
+    }];
+}
+
+#pragma mark - Приватные: recognition task
+
+/// Перезапускает recognition task не останавливая движок.
+/// Переустанавливает tap чтобы новые буферы шли в новый request.
+- (void)_startNewTask {
+    // Завершаем старую задачу
+    [self.recognitionRequest endAudio];
+    [self.recognitionTask cancel];
+    self.recognitionRequest = nil;
+    self.recognitionTask = nil;
+
+    // Переустанавливаем tap: блок в tap ссылается на self.recognitionRequest,
+    // поэтому нужен новый tap с новым request'ом
+    [self.audioEngine.inputNode removeTapOnBus:0];
+
     self.recognitionRequest = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
     if (@available(iOS 13.0, *)) {
         self.recognitionRequest.requiresOnDeviceRecognition = self.speechRecognizer.supportsOnDeviceRecognition;
     }
     self.recognitionRequest.shouldReportPartialResults = YES;
 
-    // Захватываем вывод микрофона и передаём в запрос
-    AVAudioInputNode *inputNode = self.audioEngine.inputNode;
-    AVAudioFormat *format = [inputNode outputFormatForBus:0];
+    [self _installTap];
 
-    __weak typeof(self) weakSelf = self;
-    [inputNode installTapOnBus:0
-                    bufferSize:1024
-                        format:format
-                         block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-        [weakSelf.recognitionRequest appendAudioPCMBuffer:buffer];
-    }];
-
-    // Инкрементируем поколение: любые колбэки с предыдущим номером — устаревшие
     NSInteger generation = ++self.taskGeneration;
+    __weak typeof(self) weakSelf = self;
 
-    // Запускаем задачу распознавания
     self.recognitionTask = [self.speechRecognizer recognitionTaskWithRequest:self.recognitionRequest
                                                                resultHandler:^(SFSpeechRecognitionResult *result,
                                                                                NSError *taskError) {
-        // Колбэк от отменённой или предыдущей задачи — игнорируем
         if (!weakSelf || weakSelf.taskGeneration != generation) return;
 
         if (taskError) {
-            NSLog(@"[TARSHotword] Ошибка распознавания: %@", taskError.localizedDescription);
-            if (weakSelf.isInQueryMode) {
-                // В query-режиме ошибка = нет речи → сообщаем пустой результат
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (weakSelf.taskGeneration != generation) return;
+            NSLog(@"[TARSHotword] Ошибка распознавания (gen %ld): %@", (long)generation, taskError.localizedDescription);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!weakSelf || weakSelf.taskGeneration != generation) return;
+                if (weakSelf.isInQueryMode) {
+                    [weakSelf _cancelQueryTimeout];
                     [weakSelf stopListening];
                     if ([weakSelf.delegate respondsToSelector:@selector(queryTranscribed:)]) {
                         [weakSelf.delegate queryTranscribed:@""];
                     }
-                });
-            } else {
-                [weakSelf restartListening];
-            }
+                } else {
+                    // Hotword/cancel режим: тихо перезапускаем задачу
+                    [weakSelf _scheduleTaskRestart];
+                }
+            });
             return;
         }
 
         if (result) {
             NSString *transcript = result.bestTranscription.formattedString.lowercaseString;
             if (weakSelf.isInQueryMode) {
-                // В query-режиме всегда проверяем слова отмены на частичных результатах
                 [weakSelf checkTranscriptForCancelWord:transcript];
             } else {
                 [weakSelf checkTranscript:transcript];
             }
         }
 
-        // Финальный результат
         if (result.isFinal) {
-            if (weakSelf.isInQueryMode) {
-                NSString *text = result.bestTranscription.formattedString;
-                NSLog(@"[TARSHotword] Query транскрипция: '%@'", text);
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (weakSelf.taskGeneration != generation) return;
-                    // Отменяем таймаут — речь получена вовремя
-                    if (weakSelf.queryTimeoutBlock) {
-                        dispatch_block_cancel(weakSelf.queryTimeoutBlock);
-                        weakSelf.queryTimeoutBlock = nil;
-                    }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!weakSelf || weakSelf.taskGeneration != generation) return;
+                if (weakSelf.isInQueryMode) {
+                    NSString *text = result.bestTranscription.formattedString;
+                    NSLog(@"[TARSHotword] Query транскрипция: '%@'", text);
+                    [weakSelf _cancelQueryTimeout];
                     [weakSelf stopListening];
                     if ([weakSelf.delegate respondsToSelector:@selector(queryTranscribed:)]) {
                         [weakSelf.delegate queryTranscribed:text];
                     }
-                });
-            } else {
-                [weakSelf restartListening];
-            }
+                } else {
+                    // Hotword/cancel: задача завершилась (1-минутный лимит) — перезапускаем
+                    [weakSelf _scheduleTaskRestart];
+                }
+            });
         }
     }];
 
-    // Запускаем аудиодвижок
-    [self.audioEngine prepare];
-    [self.audioEngine startAndReturnError:&error];
-    if (error) {
-        NSLog(@"[TARSHotword] Ошибка запуска AVAudioEngine: %@", error.localizedDescription);
-        return;
-    }
-
-    self.isListening = YES;
     NSString *modeLabel = self.isInQueryMode ? @"query-режим" : (self.isInCancelMode ? @"cancel-режим" : @"hotword ТАРС");
     NSLog(@"[TARSHotword] Начал слушать (%@)", modeLabel);
-
-    // В query-режиме запускаем таймаут: если пользователь ничего не сказал за 8с →
-    // возвращаем пустую строку, чтобы GlassesSDKWrapper снял isBusy и перезапустил hotword.
-    if (self.isInQueryMode) {
-        NSInteger queryGeneration = generation;
-        dispatch_block_t timeoutBlock = dispatch_block_create(0, ^{
-            if (!weakSelf || weakSelf.taskGeneration != queryGeneration) return;
-            NSLog(@"[TARSHotword] Query-таймаут: нет речи 8с → пустой результат");
-            [weakSelf stopListening];
-            if ([weakSelf.delegate respondsToSelector:@selector(queryTranscribed:)]) {
-                [weakSelf.delegate queryTranscribed:@""];
-            }
-        });
-        self.queryTimeoutBlock = timeoutBlock;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), timeoutBlock);
-    }
 }
 
-- (void)stopListening {
-    if (!self.isListening) return;
+/// Запускает перезапуск задачи через 0.3с (вызывается при isFinal/error в hotword/cancel режиме)
+- (void)_scheduleTaskRestart {
+    if (!self.isListening || self.isInQueryMode) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (self.isListening && !self.isInQueryMode) {
+            [self _startNewTask];
+        }
+    });
+}
 
+#pragma mark - Приватные: таймаут query-режима
+
+- (void)_scheduleQueryTimeout {
+    [self _cancelQueryTimeout];
+    __weak typeof(self) weakSelf = self;
+    NSInteger gen = self.taskGeneration;
+    dispatch_block_t block = dispatch_block_create(0, ^{
+        if (!weakSelf || weakSelf.taskGeneration != gen) return;
+        NSLog(@"[TARSHotword] Query-таймаут: нет речи 8с → пустой результат");
+        [weakSelf stopListening];
+        if ([weakSelf.delegate respondsToSelector:@selector(queryTranscribed:)]) {
+            [weakSelf.delegate queryTranscribed:@""];
+        }
+    });
+    self.queryTimeoutBlock = block;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), block);
+}
+
+- (void)_cancelQueryTimeout {
     if (self.queryTimeoutBlock) {
         dispatch_block_cancel(self.queryTimeoutBlock);
         self.queryTimeoutBlock = nil;
     }
-
-    // Tap снимаем ДО остановки движка — после stop inputNode может быть невалиден
-    [self.audioEngine.inputNode removeTapOnBus:0];
-    [self.audioEngine stop];
-    [self.recognitionRequest endAudio];
-    [self.recognitionTask cancel];
-
-    self.recognitionRequest = nil;
-    self.recognitionTask = nil;
-    self.isListening = NO;
-    self.isInCancelMode = NO;
-    self.isInQueryMode = NO;
-
-    NSLog(@"[TARSHotword] Остановил прослушивание");
 }
 
-#pragma mark - Приватные методы
+#pragma mark - Приватные: распознавание
 
-/// Маршрутизирует транскрипт в нужный обработчик в зависимости от режима
 - (void)checkTranscript:(NSString *)transcript {
     if (self.isInCancelMode) {
         [self checkTranscriptForCancelWord:transcript];
@@ -300,11 +353,9 @@ static NSArray<NSString *> *kCancelKeywords;
     }
 }
 
-/// Проверяет транскрипт на наличие hotword "ТАРС"
 - (void)checkTranscriptForHotword:(NSString *)transcript {
     for (NSString *keyword in kTARSKeywords) {
         if ([transcript containsString:keyword]) {
-            // Защита от двойного срабатывания в течение 2 секунд
             if (self.lastActivationTime &&
                 [[NSDate date] timeIntervalSinceDate:self.lastActivationTime] < 2.0) {
                 return;
@@ -312,7 +363,13 @@ static NSArray<NSString *> *kCancelKeywords;
             self.lastActivationTime = [NSDate date];
             NSLog(@"[TARSHotword] Hotword обнаружен в: '%@'", transcript);
 
-            [self stopListening];   // прекращаем слушать пока идёт запрос
+            // Отменяем task, НО движок и tap остаются.
+            // Буферы от tap будут уходить в nil-объект (recognitionRequest=nil) — no-op.
+            // _startNewTask при query-режиме переустановит tap с новым request'ом.
+            [self.recognitionRequest endAudio];
+            [self.recognitionTask cancel];
+            self.recognitionRequest = nil;
+            self.recognitionTask = nil;
 
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self.delegate hotwordDetected];
@@ -322,11 +379,9 @@ static NSArray<NSString *> *kCancelKeywords;
     }
 }
 
-/// Проверяет транскрипт на слова отмены ("хватит", "стоп" и т.д.)
 - (void)checkTranscriptForCancelWord:(NSString *)transcript {
     for (NSString *keyword in kCancelKeywords) {
         if ([transcript containsString:keyword]) {
-            // Защита от двойного срабатывания в течение 2 секунд
             if (self.lastActivationTime &&
                 [[NSDate date] timeIntervalSinceDate:self.lastActivationTime] < 2.0) {
                 return;
@@ -344,20 +399,6 @@ static NSArray<NSString *> *kCancelKeywords;
             return;
         }
     }
-}
-
-/// Перезапускает прослушивание (вызывается когда задача завершилась)
-- (void)restartListening {
-    if (!self.isListening) return;
-
-    // Небольшая задержка чтобы избежать мгновенного рестарта
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (self.isListening) {
-            self.isListening = NO;
-            [self startListening];
-        }
-    });
 }
 
 @end
