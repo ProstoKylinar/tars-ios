@@ -435,8 +435,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [self.recognitionTask cancel];
     self.recognitionTask = nil;
 
-    // Создаём декодер Opus с параметрами очков (16kHz, mono, 40 байт/фрейм)
+    // QCSDK уже разбирает BLE-пакет и передаёт чистый Opus-фрейм без JL-заголовка
     JLOpusFormat *fmt = [JLOpusFormat defaultFormats];
+    fmt.hasDataHeader = NO;
     self.opusDecoder = [[JLOpusDecoder alloc] initDecoder:fmt delegate:self];
 
     // Показываем UI "слушаю" и блокируем новые команды
