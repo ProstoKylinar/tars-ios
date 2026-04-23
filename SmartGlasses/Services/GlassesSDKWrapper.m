@@ -14,13 +14,16 @@
 #import <QCSDK/QCSDKCmdCreator.h>
 #import <QCSDK/QCDFU_Utils.h>
 #import <QCSDK/OdmBleConstants.h>
+#import <JLAudioUnitKit/JLOpusDecoder.h>
+#import <Speech/Speech.h>
+#import <AVFoundation/AVFoundation.h>
 
 /// Ключ языка перевода в NSUserDefaults
 static NSString *const kTranslateLangKey = @"TARSTranslateTo";
 /// Ключ режима vision в NSUserDefaults
 static NSString *const kVisionModeKey = @"TARSVisionMode";
 
-@interface GlassesSDKWrapper () <QCSDKManagerDelegate, TARSHotwordDetectorDelegate, TTSServiceDelegate>
+@interface GlassesSDKWrapper () <QCSDKManagerDelegate, TARSHotwordDetectorDelegate, TTSServiceDelegate, JLOpusDecoderDelegate>
 
 /// Буфер для сборки JPEG-чанков с камеры
 @property (nonatomic, strong) NSMutableData *imageBuffer;
@@ -32,6 +35,18 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 /// Текущий режим (readwrite внутри)
 @property (nonatomic, assign, readwrite) TARSRequestMode currentMode;
+
+/// Буфер PCM-данных, собираемых с микрофона очков (Opus → PCM)
+@property (nonatomic, strong) NSMutableData *voicePCMBuffer;
+
+/// Декодер Opus → PCM для голоса с очков
+@property (nonatomic, strong) JLOpusDecoder *opusDecoder;
+
+/// Текущая задача распознавания речи
+@property (nonatomic, strong) SFSpeechRecognitionTask *recognitionTask;
+
+/// Распознаватель речи (держим сильную ссылку пока живёт задача)
+@property (nonatomic, strong) SFSpeechRecognizer *speechRecognizer;
 
 @end
 
@@ -50,6 +65,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     self = [super init];
     if (self) {
         _imageBuffer = [NSMutableData data];
+        _voicePCMBuffer = [NSMutableData data];
         _currentMode = TARSRequestModeChat;
         _isBusy = NO;
 
@@ -159,7 +175,14 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
 
+    [self.recognitionTask cancel];
+    self.recognitionTask = nil;
+    self.speechRecognizer = nil;
+    [self.opusDecoder opusOnRelease];
+    self.opusDecoder = nil;
+
     [self.imageBuffer setLength:0];
+    [self.voicePCMBuffer setLength:0];
     self.isBusy = NO;
 
     NSLog(@"[GlassesSDKWrapper] SDK деактивирован");
@@ -203,6 +226,8 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
     [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:^(BOOL __unused s, NSError * __unused _e){}];
+    [self.recognitionTask cancel];
+    self.recognitionTask = nil;
     self.isBusy = NO;
     // Возвращаемся в обычный hotword-режим
     [[TARSHotwordDetector shared] startListening];
@@ -395,6 +420,119 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
             [self handleServerResponse:description error:error];
         }];
     }
+}
+
+#pragma mark - Голос с очков → STT
+
+/// Очки начали передавать аудио с микрофона
+- (void)willReceiveAIChatVoiceData {
+    [self.voicePCMBuffer setLength:0];
+    [self.recognitionTask cancel];
+    self.recognitionTask = nil;
+
+    // Создаём декодер Opus с параметрами очков (16kHz, mono, 40 байт/фрейм)
+    JLOpusFormat *fmt = [JLOpusFormat defaultFormats];
+    self.opusDecoder = [[JLOpusDecoder alloc] initDecoder:fmt delegate:self];
+
+    // Показываем UI "слушаю" и блокируем новые команды
+    self.isBusy = YES;
+    [[TARSHotwordDetector shared] startListeningForCancelWord];
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
+
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidStartProcessing];
+        });
+    }
+    NSLog(@"[GlassesSDKWrapper] Приём голоса с очков...");
+}
+
+/// Chunk Opus-данных от очков — декодируем в PCM
+- (void)didReceiveAIChatVoiceOpusData:(NSData *)opusData {
+    [self.opusDecoder opusDecoderInputData:opusData];
+}
+
+/// Chunk PCM-данных (если SDK уже декодировал Opus сам)
+- (void)didReceiveAIChatVoiceData:(NSData *)pcmData {
+    if (pcmData.length > 0) {
+        [self.voicePCMBuffer appendData:pcmData];
+    }
+}
+
+/// Очки закончили запись — запускаем STT
+- (void)didFinishReceivingAIChatVoiceData {
+    [self.opusDecoder opusOnRelease];
+    self.opusDecoder = nil;
+
+    NSLog(@"[GlassesSDKWrapper] Голос получен: %lu байт PCM", (unsigned long)self.voicePCMBuffer.length);
+
+    if (self.voicePCMBuffer.length == 0) {
+        NSLog(@"[GlassesSDKWrapper] Пустой буфер — отмена");
+        [self cancelCurrentOperation];
+        return;
+    }
+
+    NSData *pcm = [self.voicePCMBuffer copy];
+    [self.voicePCMBuffer setLength:0];
+    [self transcribeGlassesPCM:pcm];
+}
+
+/// JLOpusDecoderDelegate — накапливаем декодированный PCM
+- (void)opusDecoder:(JLOpusDecoder *)decoder Data:(NSData *)data error:(NSError *)error {
+    if (data.length > 0) {
+        [self.voicePCMBuffer appendData:data];
+    }
+}
+
+/// Запускает SFSpeechRecognizer на PCM-данных очков (16kHz, 16-bit, mono)
+- (void)transcribeGlassesPCM:(NSData *)pcmData {
+    // Конвертируем Int16 PCM → Float32 (формат, который принимает SFSpeechRecognizer)
+    AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
+                                                             sampleRate:16000
+                                                               channels:1
+                                                           interleaved:NO];
+    AVAudioFrameCount frameCount = (AVAudioFrameCount)(pcmData.length / 2);
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frameCount];
+    buffer.frameLength = frameCount;
+
+    const int16_t *src = (const int16_t *)pcmData.bytes;
+    float *dst = buffer.floatChannelData[0];
+    for (AVAudioFrameCount i = 0; i < frameCount; i++) {
+        dst[i] = src[i] / 32768.0f;
+    }
+
+    self.speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"ru-RU"]];
+    if (!self.speechRecognizer.isAvailable) {
+        // Fallback — без ограничения на on-device
+        self.speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"ru-RU"]];
+    }
+
+    SFSpeechAudioBufferRecognitionRequest *request = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
+    request.shouldReportPartialResults = NO;
+    [request appendAudioPCMBuffer:buffer];
+    [request endAudio];
+
+    NSLog(@"[GlassesSDKWrapper] STT: %.1f сек аудио с очков", frameCount / 16000.0f);
+
+    __weak typeof(self) weakSelf = self;
+    self.recognitionTask = [self.speechRecognizer recognitionTaskWithRequest:request
+                                                              resultHandler:^(SFSpeechRecognitionResult *result, NSError *error) {
+        if (!result.isFinal) return;
+
+        NSString *text = result.bestTranscription.formattedString;
+        NSLog(@"[GlassesSDKWrapper] STT результат: '%@'", text);
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (text.length > 0) {
+                // Сбрасываем isBusy — didReceiveAIChatTextMessage снова его установит
+                weakSelf.isBusy = NO;
+                [weakSelf didReceiveAIChatTextMessage:text];
+            } else {
+                NSLog(@"[GlassesSDKWrapper] STT: пустой результат — отмена");
+                [weakSelf cancelCurrentOperation];
+            }
+        });
+    }];
 }
 
 #pragma mark - Прочие delegate события

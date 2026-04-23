@@ -1,234 +1,211 @@
-# QCSDKDemo — iOS приложение для умных очков
+# TARS — iOS-компаньон для смарт-очков
 
-Демо-приложение для работы с умными очками через QCSDK.  
-**AI-функции очков переключены на внешний бэкенд [RU_META_SERVICE](../RU_META_SERVICE/README.md)** — встроенный AI устройства не используется.
-
----
-
-## Архитектура интеграции с RU_META_SERVICE
-
-```
-┌──────────────┐   BLE/QCSDK   ┌─────────────────┐   HTTP/JSON   ┌─────────────────────┐
-│  Умные очки  │ ────────────► │   RUAIBridge     │ ────────────► │   RU_META_SERVICE   │
-│              │               │  (перехватчик)   │               │                     │
-│  • голос     │               │                  │ ◄──────────── │  POST /chat         │
-│  • фото      │ ◄──────────── │  AVSpeechSynth   │    ответ      │  POST /vision       │
-│  • текст     │   TTS-ответ   │  (озвучивание)   │               │  POST /web_search   │
-└──────────────┘               └─────────────────┘               └─────────────────────┘
-                                        │
-                                        ▼
-                               SFSpeechRecognizer
-                               (голос → текст, STT)
-```
-
-### Поток данных
-
-| Сценарий | Источник | Обработка | Эндпоинт |
-|----------|----------|-----------|----------|
-| Голосовой чат | Очки → opus → PCM | STT (Apple) → текст | `POST /chat` |
-| AI-фото | Очки → JPEG/PNG | base64 | `POST /vision` |
-| Текстовый запрос | Очки → текст | — | `POST /chat` |
-| Поиск | Прямой вызов | — | `POST /web_search` |
+iOS-приложение, которое соединяет смарт-очки A2 с AI-бэкендом TARS. Очки — это «железо»: камера, микрофон, дисплей, BLE-чип. Вся логика живёт здесь и на сервере.
 
 ---
 
-## Новые файлы интеграции
+## Как это работает
 
-### [`RUMetaAPIService.h`](QCSDKDemo/RUMetaAPIService.h) / [`RUMetaAPIService.m`](QCSDKDemo/RUMetaAPIService.m)
-
-HTTP-клиент для RU_META_SERVICE. Предоставляет методы:
-
-```objc
-// Голосовой чат
-[[RUMetaAPIService shared] chatWithText:@"Привет!" completion:^(RUMetaAPIResponse *r, NSError *e) { }];
-
-// Анализ изображения
-[[RUMetaAPIService shared] analyzeImageData:jpegData
-                                       mode:RUVisionModeBlind
-                                   question:nil
-                                 completion:^(RUMetaAPIResponse *r, NSError *e) { }];
-
-// Поиск в интернете
-[[RUMetaAPIService shared] webSearchWithQuery:@"Погода в Москве" completion:^(RUMetaAPIResponse *r, NSError *e) { }];
-
-// Health check
-[[RUMetaAPIService shared] healthCheckWithCompletion:^(BOOL ok) { }];
+```
+┌──────────────┐  BLE (QCSDK)   ┌──────────────────┐  HTTPS  ┌──────────────────┐
+│  Очки A2     │ ◄────────────► │   iPhone (TARS)  │ ───────► │  gateway-backend │
+│              │                │                  │ ◄─────── │                  │
+│  mic → Opus  │ ──────────────►│  JLOpusDecoder   │          │  /api/v1/chat    │
+│  camera→JPEG │ ──────────────►│  STT / Vision    │          │  /api/v1/vision  │
+│  touch events│ ──────────────►│  GlassesSDKWrapper│         │  /api/v1/translate│
+│  TTS ← PCM   │ ◄──────────────│  TTSService      │          │  /api/v1/status  │
+└──────────────┘                └──────────────────┘          └──────────────────┘
 ```
 
-**Настройка:**
-```objc
-[RUMetaAPIService shared].baseURL = @"http://192.168.1.100:8000"; // IP вашего сервера
-[RUMetaAPIService shared].lang    = @"ru";
-[RUMetaAPIService shared].timeout = 65.0;
+### Полный пайплайн голосового запроса
+
+```
+1. iPhone mic постоянно слушает (SFSpeechRecognizer, on-device, offline)
+2. Услышали "ТАРС" → TARSHotwordDetector уведомляет GlassesSDKWrapper
+3. setDeviceMode: SpeechRecognition → очки включают свой микрофон
+4. Очки пишут голос и шлют Opus-аудио по BLE (40 байт / 20 мс, 16kHz mono)
+5. JLOpusDecoder декодирует чанки → накапливается PCM-буфер
+6. didFinishReceivingAIChatVoiceData → SFSpeechRecognizer (ru-RU) → текст запроса
+7. POST /api/v1/chat {"text": "...", "mode": "chat"} → сервер возвращает текст
+8. AVSpeechSynthesizer синтезирует PCM → воспроизводится через очки
+9. Детектор "ТАРС" снова активируется, ждём следующую команду
 ```
 
 ---
 
-### [`RUAIBridge.h`](QCSDKDemo/RUAIBridge.h) / [`RUAIBridge.m`](QCSDKDemo/RUAIBridge.m)
+## Жесты на очках
 
-Мост между QCSDK и RU_META_SERVICE. Реализует `QCSDKManagerDelegate` и перехватывает все AI-события от очков.
+| Жест | Действие |
+|------|----------|
+| Одиночный тап | Голосовой AI-чат |
+| Двойной тап | Сфотографировать + описать (Vision) |
+| Тройной тап | Режим перевода речи |
+| Долгое нажатие | Голосовой веб-поиск |
+| Слайд вперёд | Повторить последний ответ |
+| Слайд назад | Стоп / прервать |
+| Надел очки | Проверить сервер, запустить детектор |
+| Снял очки | Пауза всех операций |
 
-**Подключение (в `viewDidLoad`):**
-```objc
-[RUAIBridge shared].delegate   = self;
-[RUAIBridge shared].visionMode = RUVisionModeBlind; // или RUVisionModeGeneral
-[[RUAIBridge shared] setupWithSDKManager:[QCSDKManager shareInstance]];
+Голосовая команда **"ТАРС"** (с iPhone mic) делает то же что одиночный тап.  
+Голосовая команда **"хватит"** во время ответа — прерывает его.
+
+---
+
+## Архитектура кода
+
+```
+SmartGlasses/
+├── AppDelegate.m              — инициализация синглтонов (порядок важен)
+├── SceneDelegate.m            — создание окна, DI в MainViewController
+│
+├── Services/
+│   ├── BluetoothManager       — BLE-сканирование и подключение (CBCentralManager)
+│   │                            фильтр: только устройства с именем "a2..."
+│   │                            после подключения регистрирует периферию в QCSDKManager
+│   │
+│   ├── GlassesSDKWrapper      — центральный координатор, QCSDKManagerDelegate
+│   │                            • маппинг жестов → действия
+│   │                            • получает Opus-аудио с очков, декодирует, делает STT
+│   │                            • собирает JPEG-чанки от камеры
+│   │                            • управляет isBusy-флагом (не принимает команды пока занят)
+│   │
+│   ├── GatewayService         — HTTP-клиент (URLSession + JWT Bearer)
+│   │                            • /api/v1/chat, /vision, /translate, /status, /auth/token
+│   │                            • токен получается по MAC-адресу очков при подключении
+│   │
+│   ├── TTSService             — текст → речь через AVSpeechSynthesizer
+│   │                            • сигнализирует очкам setAISpeekModel: Start/Stop
+│   │
+│   └── TARSHotwordDetector    — постоянно слушает iPhone mic
+│                                • SFSpeechRecognizer, on-device, ru-RU
+│                                • fuzzy-поиск "ТАРС"/"TARS" в распознанном тексте
+│                                • выключается на время запроса, включается после ответа
+│
+├── ViewControllers/
+│   ├── MainViewController     — только UI: статус очков, сервера, батарея, режим
+│   └── SettingsViewController — URL сервера, язык TTS, язык перевода, режим камеры
+│
+└── Models/
+    ├── GlassesCommand         — QCDeviceTouchAction → строки/описания
+    └── GatewayResponse        — парсинг JSON-ответов бэкенда
 ```
 
-**Делегат `RUAIBridgeDelegate`:**
-```objc
-- (void)ruAIBridgeDidStartProcessing;                              // начало обработки
-- (void)ruAIBridgeDidReceiveResponse:(NSString *)text mode:(NSString *)mode; // ответ
-- (void)ruAIBridgeDidFailWithError:(NSString *)error;              // ошибка
-- (void)ruAIBridgeDidFinishProcessing;                             // завершение
+---
+
+## Ключевые технические детали
+
+### BLE-инициализация (порядок обязателен)
+
+```
+CBCentralManager.connect(peripheral)
+    ↓
+QCSDKManager.addPeripheral:finished:   — SDK регистрирует периферию, открывает GATT
+    ↓
+OdmNotifyRetrieveFinish               — все BLE-характеристики обнаружены, ТОЛЬКО ТЕПЕРЬ можно слать команды
+    ↓
+setupDeviceDateTime → getDeviceMacAddress → authenticateDeviceId   — последовательно, не параллельно
 ```
 
-**Прямые вызовы:**
+Если слать команды до `OdmNotifyRetrieveFinish` — они падают с ошибкой "peripheral busy".
+
+### Голосовой пайплайн (очки → STT)
+
+Очки не делают STT сами. Они отдают сырой Opus (16kHz, mono, 40 байт/фрейм).
+
 ```objc
-[[RUAIBridge shared] sendTextQuery:@"Что такое квантовый компьютер?"];
-[[RUAIBridge shared] sendWebSearchQuery:@"Курс доллара сегодня"];
-[[RUAIBridge shared] cancelCurrentRequest];
+// 1. Приходит Opus-чанк
+- (void)didReceiveAIChatVoiceOpusData:(NSData *)opusData {
+    [self.opusDecoder opusDecoderInputData:opusData]; // JLOpusDecoder
+}
+
+// 2. JLOpusDecoderDelegate пишет PCM в буфер
+- (void)opusDecoder:(JLOpusDecoder *)d Data:(NSData *)pcm error:(NSError *)e {
+    [self.voicePCMBuffer appendData:pcm];
+}
+
+// 3. Конец записи → STT
+- (void)didFinishReceivingAIChatVoiceData {
+    // Int16 PCM → Float32 → AVAudioPCMBuffer → SFSpeechRecognizer
+}
 ```
+
+### Vision (камера)
+
+Очки шлют JPEG по частям:
+
+```objc
+- (void)didReceiveAIChatImageDataChunkAtIndex:(NSInteger)index
+                                   totalCount:(NSInteger)totalCount
+                                         data:(NSData *)data {
+    [self.imageBuffer appendData:data];
+    if (index == totalCount - 1) {
+        // Весь JPEG собран — POST /api/v1/vision
+    }
+}
+```
+
+### Два режима камеры
+
+- `blind` — подробное описание пространства, препятствий, людей (для незрячих)
+- `general` — краткое описание или ответ на вопрос по содержимому кадра
+
+Режим переключается в настройках, хранится в NSUserDefaults.
 
 ---
 
 ## Быстрый старт
 
-### 1. Запустите RU_META_SERVICE
+### Требования
 
-```bash
-cd /путь/к/RU_META_SERVICE
-source venv/bin/activate
-uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
+- Xcode 15+, iOS 15+, iPhone с Bluetooth
+- Очки A2 (имя начинается с "a2")
+- Запущенный [gateway-backend](../gateway-backend/README.md)
 
-### 2. Укажите IP сервера в приложении
+### Сборка
 
-В [`ViewController.m`](QCSDKDemo/ViewController.m), метод `viewDidLoad`:
+1. Открыть `QCSDKDemo.xcodeproj` в Xcode
+2. Выбрать своё устройство (симулятор не поддерживает BLE)
+3. В настройках приложения указать URL сервера (по умолчанию `https://api.tars-tech.ru`)
+4. Доверять сертификату разработчика: Settings → General → VPN & Device Management
+5. Run
 
-```objc
-// Симулятор (сервер на том же Mac):
-[RUMetaAPIService shared].baseURL = @"http://127.0.0.1:8000";
+### Первое подключение
 
-// Реальное устройство (сервер в локальной сети):
-[RUMetaAPIService shared].baseURL = @"http://192.168.1.100:8000";
-```
-
-### 3. Добавьте разрешения в Info.plist
-
-```xml
-<!-- Микрофон (для голосового чата) -->
-<key>NSMicrophoneUsageDescription</key>
-<string>Используется для голосового чата с AI-ассистентом очков</string>
-
-<!-- Распознавание речи -->
-<key>NSSpeechRecognitionUsageDescription</key>
-<string>Используется для преобразования голоса в текст</string>
-
-<!-- Локальная сеть (для подключения к RU_META_SERVICE) -->
-<key>NSLocalNetworkUsageDescription</key>
-<string>Используется для подключения к AI-сервису в локальной сети</string>
-
-<!-- Разрешить HTTP (если сервер без HTTPS) -->
-<key>NSAppTransportSecurity</key>
-<dict>
-    <key>NSAllowsLocalNetworking</key>
-    <true/>
-    <!-- Для конкретного IP сервера: -->
-    <key>NSExceptionDomains</key>
-    <dict>
-        <key>192.168.1.100</key>
-        <dict>
-            <key>NSExceptionAllowsInsecureHTTPLoads</key>
-            <true/>
-        </dict>
-    </dict>
-</dict>
-```
-
-### 4. Соберите и запустите
-
-Откройте `QCSDKDemo.xcodeproj` в Xcode, выберите устройство/симулятор, нажмите Run.
-
----
-
-## Режимы анализа изображений
-
-| Режим | Константа | Описание |
-|-------|-----------|----------|
-| Для незрячих | `RUVisionModeBlind` | Описывает пространство, препятствия, людей, светофоры. Приоритет — безопасность. |
-| Обычный | `RUVisionModeGeneral` | Отвечает на вопрос по картинке или кратко описывает содержимое. |
-
-Переключение режима:
-```objc
-// Режим для незрячих (по умолчанию)
-[RUAIBridge shared].visionMode = RUVisionModeBlind;
-
-// Обычный режим с вопросом
-[RUAIBridge shared].visionMode    = RUVisionModeGeneral;
-[RUAIBridge shared].visionQuestion = @"Что написано на вывеске?";
-```
-
----
-
-## Что осталось без изменений
-
-Все функции, не связанные с AI, работают как прежде:
-
-- ✅ BLE-сканирование и подключение к очкам (`QCCentralManager`)
-- ✅ Получение версии прошивки, MAC-адреса
-- ✅ Управление батареей, медиафайлами
-- ✅ Фото, видео, аудио запись
-- ✅ Загрузка медиафайлов с очков
-- ✅ OTA-обновление прошивки (BLE и WiFi)
-- ✅ Конвертация opus → PCM
-- ✅ Настройки голосового пробуждения
-- ✅ Разбивка видеофайлов
-
----
-
-## Структура проекта
-
-```
-ios_app/
-├── QCSDKDemo/
-│   ├── ViewController.m          # Главный экран (подключает RUAIBridge)
-│   ├── RUMetaAPIService.h/.m     # ★ HTTP-клиент для RU_META_SERVICE
-│   ├── RUAIBridge.h/.m           # ★ Мост QCSDK ↔ RU_META_SERVICE
-│   ├── QCAIChatOpusDecoder.h/.m  # Декодер opus → PCM (без изменений)
-│   ├── QCCentralManager.h/.m     # BLE Central Manager (без изменений)
-│   ├── QCSDKHelper.h/.m          # Вспомогательные утилиты (без изменений)
-│   └── QCScanViewController.h/.m # Экран сканирования BLE (без изменений)
-├── SDK/
-│   ├── QCSDK.framework           # Основной SDK очков
-│   ├── JLAudioUnitKit.framework  # Аудио-кодеки (opus)
-│   └── JLLogHelper.framework     # Логирование
-└── README.md                     # Этот файл
-```
-
-`★` — новые файлы интеграции с RU_META_SERVICE.
+1. Включить очки
+2. Открыть приложение → нажать "Подключить очки"
+3. Приложение найдёт устройство `A2_xxxx` и подключится автоматически
+4. В консоли должны появиться:
+   ```
+   [GlassesSDKWrapper] BLE-характеристики готовы — инициализируем очки
+   [GlassesSDKWrapper] Время: синхронизировано
+   [GlassesSDKWrapper] Авторизация успешна
+   [TARSHotword] Начал слушать (hotword ТАРС)
+   ```
+5. Сказать "ТАРС" в микрофон iPhone → очки начнут запись
 
 ---
 
 ## Диагностика
 
-### Логи в консоли Xcode
+| Симптом | Причина | Решение |
+|---------|---------|---------|
+| Подключается не к тем устройствам | BLE сканирует всё подряд | Проверить фильтр `[name hasPrefix:@"a2"]` в BluetoothManager |
+| Команды к очкам падают сразу после подключения | Отправка до `OdmNotifyRetrieveFinish` | Проверить логику в `setupSDK` |
+| Детектор ТАРС срабатывает один раз | `isBusy` остался `YES` | Проверить что `cancelCurrentOperation` / `ttsServiceDidFinishSpeaking` вызываются |
+| STT возвращает пустой результат | Мало аудио или тишина | Проверить `voicePCMBuffer.length` в логах |
+| Сервер недоступен | Неверный URL или сервер не запущен | Нажать "Проверить сервер" на главном экране |
+| Vision не работает | Очки не прислали JPEG | Проверить `didReceiveAIChatImageDataChunkAtIndex:` в логах |
+
+### Ключевые логи
 
 ```
-[RUAIBridge] ✓ Подключён к QCSDKManager. Встроенный AI отключён, используется RU_META_SERVICE (http://...)
-[RUAIBridge] ✓ RU_META_SERVICE доступен
-[RUAIBridge] 🎤 Начало приёма голоса от очков
-[RUAIBridge] 🗣 Распознано: Какая погода в Москве?
-[RUAIBridge] → /chat: Какая погода в Москве?
-[RUAIBridge] ✓ /chat ответ: Сегодня в Москве облачно, около 5 градусов.
-[RUAIBridge] 🔊 TTS: Сегодня в Москве облачно, около 5 градусов.
+[TARSBluetoothManager] Обнаружено устройство: A2_xxxx   — очки найдены
+[GlassesSDKWrapper] BLE-характеристики готовы            — можно слать команды
+[GlassesSDKWrapper] Авторизация успешна                  — JWT получен
+[TARSHotword] Hotword обнаружен в: 'старс'               — ТАРС услышан
+[GlassesSDKWrapper] Приём голоса с очков...              — Opus-аудио поступает
+[GlassesSDKWrapper] Голос получен: XXXX байт PCM         — запись закончена
+[GlassesSDKWrapper] STT результат: 'текст запроса'       — распознано
+[GatewayService] Ответ получен                           — сервер ответил
+[TTSService] Озвучиваю: ...                              — начинаем TTS
 ```
-
-### Частые проблемы
-
-| Проблема | Причина | Решение |
-|----------|---------|---------|
-| `RU_META_SERVICE недоступен` | Неверный IP или сервер не запущен | Проверьте `baseURL` и запустите сервер |
-| `Speech Recognition не авторизован` | Нет разрешения в Info.plist | Добавьте `NSSpeechRecognitionUsageDescription` |
-| `Речь не распознана` | Тихий голос или шум | Говорите чётче, проверьте микрофон |
-| HTTP-ошибка на реальном устройстве | ATS блокирует HTTP | Добавьте исключение в `NSAppTransportSecurity` |
