@@ -26,6 +26,9 @@ static NSArray<NSString *> *kCancelKeywords;
 /// YES — слушаем слова отмены ("хватит"), NO — слушаем hotword "ТАРС"
 @property (nonatomic, assign) BOOL isInCancelMode;
 
+/// YES — записываем запрос пользователя (iPhone mic STT), также проверяем слова отмены
+@property (nonatomic, assign) BOOL isInQueryMode;
+
 /// Время последней активации (защита от двойного срабатывания)
 @property (nonatomic, strong, nullable) NSDate *lastActivationTime;
 
@@ -105,6 +108,14 @@ static NSArray<NSString *> *kCancelKeywords;
 - (void)startListeningForCancelWord {
     if (self.isListening) [self stopListening];
     self.isInCancelMode = YES;
+    self.isInQueryMode = NO;
+    [self _startEngine];
+}
+
+- (void)startListeningForQuery {
+    if (self.isListening) [self stopListening];
+    self.isInCancelMode = NO;
+    self.isInQueryMode = YES;
     [self _startEngine];
 }
 
@@ -167,18 +178,46 @@ static NSArray<NSString *> *kCancelKeywords;
 
         if (taskError) {
             NSLog(@"[TARSHotword] Ошибка распознавания: %@", taskError.localizedDescription);
-            [weakSelf restartListening];
+            if (weakSelf.isInQueryMode) {
+                // В query-режиме ошибка = нет речи → сообщаем пустой результат
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (weakSelf.taskGeneration != generation) return;
+                    [weakSelf stopListening];
+                    if ([weakSelf.delegate respondsToSelector:@selector(queryTranscribed:)]) {
+                        [weakSelf.delegate queryTranscribed:@""];
+                    }
+                });
+            } else {
+                [weakSelf restartListening];
+            }
             return;
         }
 
         if (result) {
             NSString *transcript = result.bestTranscription.formattedString.lowercaseString;
-            [weakSelf checkTranscript:transcript];
+            if (weakSelf.isInQueryMode) {
+                // В query-режиме всегда проверяем слова отмены на частичных результатах
+                [weakSelf checkTranscriptForCancelWord:transcript];
+            } else {
+                [weakSelf checkTranscript:transcript];
+            }
         }
 
-        // Задача завершилась — перезапускаем (SFSpeechRecognizer имеет лимит ~1 мин)
+        // Финальный результат
         if (result.isFinal) {
-            [weakSelf restartListening];
+            if (weakSelf.isInQueryMode) {
+                NSString *text = result.bestTranscription.formattedString;
+                NSLog(@"[TARSHotword] Query транскрипция: '%@'", text);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (weakSelf.taskGeneration != generation) return;
+                    [weakSelf stopListening];
+                    if ([weakSelf.delegate respondsToSelector:@selector(queryTranscribed:)]) {
+                        [weakSelf.delegate queryTranscribed:text];
+                    }
+                });
+            } else {
+                [weakSelf restartListening];
+            }
         }
     }];
 
@@ -191,7 +230,8 @@ static NSArray<NSString *> *kCancelKeywords;
     }
 
     self.isListening = YES;
-    NSLog(@"[TARSHotword] Начал слушать (%@)", self.isInCancelMode ? @"cancel-режим" : @"hotword ТАРС");
+    NSString *modeLabel = self.isInQueryMode ? @"query-режим" : (self.isInCancelMode ? @"cancel-режим" : @"hotword ТАРС");
+    NSLog(@"[TARSHotword] Начал слушать (%@)", modeLabel);
 }
 
 - (void)stopListening {
@@ -206,6 +246,7 @@ static NSArray<NSString *> *kCancelKeywords;
     self.recognitionTask = nil;
     self.isListening = NO;
     self.isInCancelMode = NO;
+    self.isInQueryMode = NO;
 
     NSLog(@"[TARSHotword] Остановил прослушивание");
 }
