@@ -55,7 +55,7 @@
     }
 
     // Сигнал очкам: начинаем говорить (отображается на дисплее очков)
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStart finished:nil];
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStart finished:^(BOOL __unused s, NSError * __unused _e){}];
 
     AVSpeechUtterance *utterance = [[AVSpeechUtterance alloc] initWithString:text];
     utterance.voice = [AVSpeechSynthesisVoice voiceWithLanguage:self.language];
@@ -74,7 +74,7 @@
         [self.synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
     }
     // Сигнал очкам: стоп
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:nil];
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:^(BOOL __unused s, NSError * __unused _e){}];
     self.isSpeaking = NO;
 }
 
@@ -93,7 +93,7 @@
     self.isSpeaking = NO;
 
     // Сигнал очкам: завершили речь
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:nil];
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:^(BOOL __unused s, NSError * __unused _e){}];
 
     NSLog(@"[TTSService] Воспроизведение завершено");
 
