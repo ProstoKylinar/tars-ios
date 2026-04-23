@@ -191,11 +191,12 @@ static NSArray<NSString *> *kCancelKeywords;
 
     self.audioEngine = [[AVAudioEngine alloc] init];
 
-    // prepare() до installTap — инициализирует аудиожелезо, формат inputNode становится валидным
-    [self.audioEngine prepare];
-
-    // nil-формат: движок сам выбирает нативный формат железа (всегда корректный)
+    // installTap первым — обращение к inputNode подключает его к графу движка.
+    // prepare() после этого видит граф с узлами и не падает с "inputNode != nullptr".
     [self _installTap];
+
+    // prepare() инициализирует аудиожелезо и валидирует формат inputNode
+    [self.audioEngine prepare];
 
     [self.audioEngine startAndReturnError:&error];
     if (error) {
