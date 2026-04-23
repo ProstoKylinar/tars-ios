@@ -218,26 +218,24 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         NSLog(@"[GlassesSDKWrapper] Занят — игнорируем активацию");
         return;
     }
-    // Если SDK был деактивирован (teardown) — прекращаем рекурсивный retry
     if ([QCSDKManager shareInstance].delegate != self) {
         NSLog(@"[GlassesSDKWrapper] SDK неактивен — отмена активации");
         return;
     }
 
-    // Если периферия занята другой командой — повторим через 500 мс
-    if (![QCSDKCmdCreator isPeripheralFreeNow]) {
-        NSLog(@"[GlassesSDKWrapper] Периферия занята — повтор активации через 500 мс");
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [self activateVoiceInput];
+    NSLog(@"[GlassesSDKWrapper] Активация голосового ввода (iPhone mic, режим: %ld)", (long)self.currentMode);
+    self.isBusy = YES;
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
+
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidStartProcessing];
         });
-        return;
     }
 
-    NSLog(@"[GlassesSDKWrapper] Активация голосового ввода (режим: %ld)", (long)self.currentMode);
-    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeSpeechRecognition
-                           success:^{ NSLog(@"[GlassesSDKWrapper] Режим STT активирован"); }
-                              fail:^(NSInteger code) { NSLog(@"[GlassesSDKWrapper] Ошибка STT: %ld", (long)code); }];
+    // Используем iPhone mic для STT: очки отдают только ~160мс буфера при SpeechRecognition,
+    // iPhone mic записывает запрос целиком. Cancel-слова тоже проверяются внутри query-режима.
+    [[TARSHotwordDetector shared] startListeningForQuery];
 }
 
 - (void)stopCurrentResponse {
@@ -461,8 +459,11 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 #pragma mark - Голос с очков → STT
 
-/// Очки начали передавать аудио с микрофона
+/// Очки начали передавать аудио с микрофона — игнорируем, STT идёт через iPhone mic
 - (void)willReceiveAIChatVoiceData {
+    NSLog(@"[GlassesSDKWrapper] willReceiveAIChatVoiceData — игнорируем (iPhone mic активен)");
+    // Не устанавливаем isBusy и не запускаем таймеры — iPhone mic уже работает
+}
     [self.voicePCMBuffer setLength:0];
     [self.recognitionTask cancel];
     self.recognitionTask = nil;
@@ -499,24 +500,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     NSLog(@"[GlassesSDKWrapper] Приём голоса с очков...");
 }
 
-/// Chunk Opus-данных от очков — декодируем в PCM и сбрасываем таймер тишины
-- (void)didReceiveAIChatVoiceOpusData:(NSData *)opusData {
-    [self.opusDecoder opusDecoderInputData:opusData];
-    [self _resetVoiceSilenceTimer];
-}
-
-/// Chunk PCM-данных (если SDK уже декодировал Opus сам)
-- (void)didReceiveAIChatVoiceData:(NSData *)pcmData {
-    if (pcmData.length > 0) {
-        [self.voicePCMBuffer appendData:pcmData];
-    }
-}
-
-/// Очки закончили запись — SDK вызвал сам (если очки поддерживают VAD)
-- (void)didFinishReceivingAIChatVoiceData {
-    [self _cancelVoiceTimers];
-    [self _finishVoiceRecording];
-}
+- (void)didReceiveAIChatVoiceOpusData:(NSData *)opusData { /* iPhone mic используется — игнорируем */ }
+- (void)didReceiveAIChatVoiceData:(NSData *)pcmData { /* игнорируем */ }
+- (void)didFinishReceivingAIChatVoiceData { /* игнорируем */ }
 
 /// JLOpusDecoderDelegate — накапливаем декодированный PCM
 - (void)opusDecoder:(JLOpusDecoder *)decoder Data:(NSData *)data error:(NSError *)error {
@@ -653,6 +639,45 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 - (void)cancelWordDetected {
     NSLog(@"[GlassesSDKWrapper] Голосовая отмена: пользователь сказал 'хватит'");
     [self cancelCurrentOperation];
+}
+
+- (void)queryTranscribed:(NSString *)text {
+    NSLog(@"[GlassesSDKWrapper] iPhone STT: '%@'", text);
+    if (!self.isBusy) return; // уже отменено
+
+    if (text.length == 0) {
+        NSLog(@"[GlassesSDKWrapper] Пустой STT — отмена");
+        [self cancelCurrentOperation];
+        return;
+    }
+
+    // Переключаемся в cancel-режим пока сервер думает
+    [[TARSHotwordDetector shared] startListeningForCancelWord];
+
+    switch (self.currentMode) {
+        case TARSRequestModeTranslate:
+            [[GatewayService shared] translateText:text
+                                          fromLang:@"auto"
+                                            toLang:self.translateToLang
+                                        completion:^(NSString *translation, NSError *error) {
+                [self handleServerResponse:translation error:error];
+            }];
+            break;
+        case TARSRequestModeWebSearch:
+            [[GatewayService shared] sendChatText:text
+                                             mode:@"web_search"
+                                       completion:^(NSString *answer, NSError *error) {
+                [self handleServerResponse:answer error:error];
+            }];
+            break;
+        default:
+            [[GatewayService shared] sendChatText:text
+                                             mode:@"chat"
+                                       completion:^(NSString *answer, NSError *error) {
+                [self handleServerResponse:answer error:error];
+            }];
+            break;
+    }
 }
 
 #pragma mark - TTSServiceDelegate
