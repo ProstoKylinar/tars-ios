@@ -6,7 +6,7 @@
 //  Использует QCCentralManager из QCSDK для управления периферией.
 //
 
-#import "TARSBluetoothManager.h"
+#import "BluetoothManager.h"
 
 // Импортируем SDK очков — работаем только через обёртку, не из ViewControllers
 #import <QCSDK/QCSDKManager.h>
