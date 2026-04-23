@@ -10,6 +10,7 @@
 
 // Импортируем SDK очков — работаем только через обёртку, не из ViewControllers
 #import <QCSDK/QCSDKManager.h>
+#import <QCSDK/QCSDKCmdCreator.h>
 
 // Внутренний импорт заголовка QCCentralManager из демо-проекта
 // В реальном проекте QCCentralManager должен быть включён в сборку
@@ -84,9 +85,15 @@
     [self.discoveredPeripherals removeAllObjects];
     self.connectionState = BluetoothConnectionStateScanning;
 
-    // Сканируем без фильтрации по UUID, чтобы найти все устройства
+    // Фильтруем по UUID сервисов QCSDK — подключаемся только к совместимым очкам
+    NSMutableArray *uuids = [NSMutableArray array];
+    if (QCSDKSERVERUUID1.length > 0) [uuids addObject:[CBUUID UUIDWithString:QCSDKSERVERUUID1]];
+    if (QCSDKSERVERUUID2.length > 0) [uuids addObject:[CBUUID UUIDWithString:QCSDKSERVERUUID2]];
+
     NSDictionary *scanOptions = @{CBCentralManagerScanOptionAllowDuplicatesKey: @NO};
-    [self.centralManager scanForPeripheralsWithServices:nil options:scanOptions];
+    [self.centralManager scanForPeripheralsWithServices:(uuids.count > 0 ? uuids : nil)
+                                               options:scanOptions];
+    NSLog(@"[TARSBluetoothManager] Сканирование с фильтром QCSDK UUID: %@", uuids);
 
     NSLog(@"[TARSBluetoothManager] Начато сканирование Bluetooth-устройств");
 
