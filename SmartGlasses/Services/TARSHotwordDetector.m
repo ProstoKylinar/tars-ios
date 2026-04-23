@@ -130,9 +130,13 @@ static NSArray<NSString *> *kCancelKeywords;
         return;
     }
 
-    // Создаём запрос на распознавание с on-device моделью
+    // Создаём запрос на распознавание.
+    // Предпочитаем on-device чтобы не гнать аудио в Apple, но только если модель скачана.
+    // Если нет — падаем на серверное распознавание, иначе task сразу фейлится с ошибкой.
     self.recognitionRequest = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
-    self.recognitionRequest.requiresOnDeviceRecognition = YES;
+    if (@available(iOS 13.0, *)) {
+        self.recognitionRequest.requiresOnDeviceRecognition = self.speechRecognizer.supportsOnDeviceRecognition;
+    }
     self.recognitionRequest.shouldReportPartialResults = YES;
 
     // Захватываем вывод микрофона и передаём в запрос

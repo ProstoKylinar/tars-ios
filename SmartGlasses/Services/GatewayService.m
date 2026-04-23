@@ -38,8 +38,8 @@ static NSString *const kAuthTokenKey = @"TARSAuthToken";
         _authToken = [[NSUserDefaults standardUserDefaults] stringForKey:kAuthTokenKey];
 
         NSURLSessionConfiguration *config = [NSURLSessionConfiguration defaultSessionConfiguration];
-        config.timeoutIntervalForRequest = 30.0;
-        config.timeoutIntervalForResource = 60.0;
+        config.timeoutIntervalForRequest  = 60.0;   // AI может думать дольше 30с
+        config.timeoutIntervalForResource = 120.0;
         _session = [NSURLSession sessionWithConfiguration:config];
 
         NSLog(@"[GatewayService] URL: %@, токен: %@", _baseURL, _authToken ? @"есть" : @"нет");
@@ -174,6 +174,10 @@ static NSString *const kAuthTokenKey = @"TARSAuthToken";
 
             NSError *jsonErr;
             NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
+            if (jsonErr) {
+                NSLog(@"[GatewayService] Невалидный JSON от сервера (status %ld): %@",
+                      (long)http.statusCode, jsonErr.localizedDescription);
+            }
             completion(json, jsonErr);
         });
     }];
