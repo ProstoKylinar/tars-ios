@@ -14,7 +14,6 @@
 #import <QCSDK/QCSDKCmdCreator.h>
 #import <QCSDK/QCDFU_Utils.h>
 #import <QCSDK/OdmBleConstants.h>
-#import <JLAudioUnitKit/JLOpusDecoder.h>
 #import <Speech/Speech.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -23,7 +22,7 @@ static NSString *const kTranslateLangKey = @"TARSTranslateTo";
 /// Ключ режима vision в NSUserDefaults
 static NSString *const kVisionModeKey = @"TARSVisionMode";
 
-@interface GlassesSDKWrapper () <QCSDKManagerDelegate, TARSHotwordDetectorDelegate, TTSServiceDelegate, JLOpusDecoderDelegate>
+@interface GlassesSDKWrapper () <QCSDKManagerDelegate, TARSHotwordDetectorDelegate, TTSServiceDelegate>
 
 /// Буфер для сборки JPEG-чанков с камеры
 @property (nonatomic, strong) NSMutableData *imageBuffer;
@@ -36,29 +35,8 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 /// Текущий режим (readwrite внутри)
 @property (nonatomic, assign, readwrite) TARSRequestMode currentMode;
 
-/// Буфер PCM-данных, собираемых с микрофона очков (Opus → PCM)
-@property (nonatomic, strong) NSMutableData *voicePCMBuffer;
-
-/// Декодер Opus → PCM для голоса с очков
-@property (nonatomic, strong) JLOpusDecoder *opusDecoder;
-
-/// Текущая задача распознавания речи
-@property (nonatomic, strong) SFSpeechRecognitionTask *recognitionTask;
-
-/// Распознаватель речи (держим сильную ссылку пока живёт задача)
-@property (nonatomic, strong) SFSpeechRecognizer *speechRecognizer;
-
 /// Отложенный блок активации голоса (700мс после хотворда) — можно отменить при teardown
 @property (nonatomic, copy, nullable) dispatch_block_t pendingVoiceActivation;
-
-/// Таймер тишины: вызывает SpeechRecognitionStop когда 1.5с нет новых Opus-фреймов
-@property (nonatomic, copy, nullable) dispatch_block_t voiceSilenceTimeoutBlock;
-
-/// Таймер максимальной длины записи (10с)
-@property (nonatomic, copy, nullable) dispatch_block_t voiceMaxTimeoutBlock;
-
-/// YES — буфер уже обработан (защита от двойного вызова _finishVoiceRecording)
-@property (nonatomic, assign) BOOL voiceRecordingFinished;
 
 @end
 
@@ -77,7 +55,6 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     self = [super init];
     if (self) {
         _imageBuffer = [NSMutableData data];
-        _voicePCMBuffer = [NSMutableData data];
         _currentMode = TARSRequestModeChat;
         _isBusy = NO;
 
@@ -186,8 +163,6 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 - (void)teardownSDK {
     [self _cancelPendingVoiceActivation];
-    [self _cancelVoiceTimers];
-    self.voiceRecordingFinished = YES;
     [QCSDKManager shareInstance].delegate = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyRetrieveFinish object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyD2P object:nil];
@@ -195,14 +170,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
 
-    [self.recognitionTask cancel];
-    self.recognitionTask = nil;
-    self.speechRecognizer = nil;
-    [self.opusDecoder opusOnRelease];
-    self.opusDecoder = nil;
-
     [self.imageBuffer setLength:0];
-    [self.voicePCMBuffer setLength:0];
     self.isBusy = NO;
 
     NSLog(@"[GlassesSDKWrapper] SDK деактивирован");
@@ -245,8 +213,6 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 /// Отменяет текущую операцию — работает и во время HTTP-запроса, и во время TTS
 - (void)cancelCurrentOperation {
     [self _cancelPendingVoiceActivation];
-    [self _cancelVoiceTimers];
-    self.voiceRecordingFinished = YES;
     NSLog(@"[GlassesSDKWrapper] Прерывание текущей операции");
     if (self.currentMode == TARSRequestModeTranslate) {
         [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeTranslateStop
@@ -256,8 +222,6 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
     [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:^(BOOL __unused s, NSError * __unused _e){}];
-    [self.recognitionTask cancel];
-    self.recognitionTask = nil;
     self.isBusy = NO;
     // Возвращаемся в обычный hotword-режим
     [[TARSHotwordDetector shared] startListening];
@@ -464,115 +428,11 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     NSLog(@"[GlassesSDKWrapper] willReceiveAIChatVoiceData — игнорируем (iPhone mic активен)");
     // Не устанавливаем isBusy и не запускаем таймеры — iPhone mic уже работает
 }
-    [self.voicePCMBuffer setLength:0];
-    [self.recognitionTask cancel];
-    self.recognitionTask = nil;
-    self.voiceRecordingFinished = NO;
-
-    // QCSDK уже разбирает BLE-пакет и передаёт чистый Opus-фрейм без JL-заголовка
-    JLOpusFormat *fmt = [JLOpusFormat defaultFormats];
-    fmt.hasDataHeader = NO;
-    self.opusDecoder = [[JLOpusDecoder alloc] initDecoder:fmt delegate:self];
-
-    // Показываем UI "слушаю" и блокируем новые команды
-    self.isBusy = YES;
-    [[TARSHotwordDetector shared] startListeningForCancelWord];
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
-
-    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self.delegate glassesSDKWrapperDidStartProcessing];
-        });
-    }
-
-    // SDK не вызывает didFinishReceivingAIChatVoiceData автоматически — останавливаем
-    // сами: по тишине (1.5с без фреймов) или по таймауту (10с максимум).
-    [self _resetVoiceSilenceTimer];
-    __weak typeof(self) weakSelf = self;
-    dispatch_block_t maxBlock = dispatch_block_create(0, ^{
-        weakSelf.voiceMaxTimeoutBlock = nil;
-        [weakSelf _stopVoiceRecordingWithReason:@"max 10s"];
-    });
-    self.voiceMaxTimeoutBlock = maxBlock;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), maxBlock);
-
-    NSLog(@"[GlassesSDKWrapper] Приём голоса с очков...");
-}
 
 - (void)didReceiveAIChatVoiceOpusData:(NSData *)opusData { /* iPhone mic используется — игнорируем */ }
 - (void)didReceiveAIChatVoiceData:(NSData *)pcmData { /* игнорируем */ }
 - (void)didFinishReceivingAIChatVoiceData { /* игнорируем */ }
 
-/// JLOpusDecoderDelegate — накапливаем декодированный PCM
-- (void)opusDecoder:(JLOpusDecoder *)decoder Data:(NSData *)data error:(NSError *)error {
-    if (error) {
-        NSLog(@"[GlassesSDKWrapper] Opus decode error: %@", error.localizedDescription);
-    }
-    if (data.length > 0) {
-        [self.voicePCMBuffer appendData:data];
-    }
-}
-
-/// Запускает SFSpeechRecognizer на PCM-данных очков (16kHz, 16-bit, mono)
-- (void)transcribeGlassesPCM:(NSData *)pcmData {
-    // Конвертируем Int16 PCM → Float32 (формат, который принимает SFSpeechRecognizer)
-    AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
-                                                             sampleRate:16000
-                                                               channels:1
-                                                           interleaved:NO];
-    AVAudioFrameCount frameCount = (AVAudioFrameCount)(pcmData.length / 2);
-    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frameCount];
-    buffer.frameLength = frameCount;
-
-    const int16_t *src = (const int16_t *)pcmData.bytes;
-    float *dst = buffer.floatChannelData[0];
-    for (AVAudioFrameCount i = 0; i < frameCount; i++) {
-        dst[i] = src[i] / 32768.0f;
-    }
-
-    self.speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"ru-RU"]];
-    if (!self.speechRecognizer || !self.speechRecognizer.isAvailable) {
-        NSLog(@"[GlassesSDKWrapper] ru-RU недоступен, fallback на en-US");
-        self.speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"en-US"]];
-    }
-
-    SFSpeechAudioBufferRecognitionRequest *request = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
-    request.shouldReportPartialResults = NO;
-    [request appendAudioPCMBuffer:buffer];
-    [request endAudio];
-
-    NSLog(@"[GlassesSDKWrapper] STT: %.1f сек аудио с очков", frameCount / 16000.0f);
-
-    __weak typeof(self) weakSelf = self;
-    self.recognitionTask = [self.speechRecognizer recognitionTaskWithRequest:request
-                                                              resultHandler:^(SFSpeechRecognitionResult *result, NSError *error) {
-        // Ошибка STT (нет сети, таймаут, отказ) — без этого isBusy навсегда остаётся YES
-        if (error) {
-            NSLog(@"[GlassesSDKWrapper] STT ошибка: %@", error.localizedDescription);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf cancelCurrentOperation];
-            });
-            return;
-        }
-
-        if (!result.isFinal) return;
-
-        NSString *text = result.bestTranscription.formattedString;
-        NSLog(@"[GlassesSDKWrapper] STT результат: '%@'", text);
-
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (text.length > 0) {
-                // Сбрасываем isBusy — didReceiveAIChatTextMessage снова его установит
-                weakSelf.isBusy = NO;
-                [weakSelf didReceiveAIChatTextMessage:text];
-            } else {
-                NSLog(@"[GlassesSDKWrapper] STT: пустой результат — отмена");
-                [weakSelf cancelCurrentOperation];
-            }
-        });
-    }];
-}
 
 #pragma mark - Прочие delegate события
 
@@ -746,75 +606,6 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [[TTSService shared] speakText:text];
 }
 
-/// Отменяет оба таймера записи голоса
-- (void)_cancelVoiceTimers {
-    if (self.voiceSilenceTimeoutBlock) {
-        dispatch_block_cancel(self.voiceSilenceTimeoutBlock);
-        self.voiceSilenceTimeoutBlock = nil;
-    }
-    if (self.voiceMaxTimeoutBlock) {
-        dispatch_block_cancel(self.voiceMaxTimeoutBlock);
-        self.voiceMaxTimeoutBlock = nil;
-    }
-}
-
-/// Сбрасывает таймер тишины: 1.5с после последнего Opus-фрейма → остановка записи
-- (void)_resetVoiceSilenceTimer {
-    if (self.voiceSilenceTimeoutBlock) {
-        dispatch_block_cancel(self.voiceSilenceTimeoutBlock);
-    }
-    __weak typeof(self) weakSelf = self;
-    dispatch_block_t block = dispatch_block_create(0, ^{
-        weakSelf.voiceSilenceTimeoutBlock = nil;
-        [weakSelf _stopVoiceRecordingWithReason:@"тишина 1.5с"];
-    });
-    self.voiceSilenceTimeoutBlock = block;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), block);
-}
-
-/// Останавливает запись на очках и запускает обработку буфера
-- (void)_stopVoiceRecordingWithReason:(NSString *)reason {
-    [self _cancelVoiceTimers];
-    NSLog(@"[GlassesSDKWrapper] Завершение записи (%@)", reason);
-    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeSpeechRecognitionStop
-                           success:^{} fail:^(NSInteger __unused c){}];
-    // Небольшая задержка чтобы декодер успел обработать последние фреймы из очереди
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [weakSelf _finishVoiceRecording];
-    });
-}
-
-/// Обрабатывает накопленный PCM-буфер — общая точка для всех путей завершения записи
-- (void)_finishVoiceRecording {
-    if (self.voiceRecordingFinished) return;
-    self.voiceRecordingFinished = YES;
-
-    [self.opusDecoder opusOnRelease];
-    self.opusDecoder = nil;
-
-    NSLog(@"[GlassesSDKWrapper] Голос получен: %lu байт PCM", (unsigned long)self.voicePCMBuffer.length);
-
-    if (self.voicePCMBuffer.length == 0) {
-        NSLog(@"[GlassesSDKWrapper] Пустой буфер — отмена");
-        [self cancelCurrentOperation];
-        return;
-    }
-
-    // 16kHz 16-bit mono = 32000 байт/сек → 0.5 сек = 16000 байт.
-    // Запись короче — хвост хотворда, игнорируем.
-    if (self.voicePCMBuffer.length < 16000) {
-        NSLog(@"[GlassesSDKWrapper] Слишком короткая запись (%lu байт) — пропускаем", (unsigned long)self.voicePCMBuffer.length);
-        [self cancelCurrentOperation];
-        return;
-    }
-
-    NSData *pcm = [self.voicePCMBuffer copy];
-    [self.voicePCMBuffer setLength:0];
-    [self transcribeGlassesPCM:pcm];
-}
 
 - (void)_cancelPendingVoiceActivation {
     if (self.pendingVoiceActivation) {
