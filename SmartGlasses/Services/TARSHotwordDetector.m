@@ -310,9 +310,11 @@ static NSArray<NSString *> *kCancelKeywords;
 /// Запускает перезапуск задачи через 0.3с (вызывается при isFinal/error в hotword/cancel режиме)
 - (void)_scheduleTaskRestart {
     if (!self.isListening || self.isInQueryMode) return;
+    NSInteger gen = self.taskGeneration;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (self.isListening && !self.isInQueryMode) {
+        // Перезапускаем только если поколение не изменилось (не было hotword или смены режима)
+        if (self.isListening && !self.isInQueryMode && self.taskGeneration == gen) {
             [self _startNewTask];
         }
     });
@@ -364,8 +366,12 @@ static NSArray<NSString *> *kCancelKeywords;
             self.lastActivationTime = [NSDate date];
             NSLog(@"[TARSHotword] Hotword обнаружен в: '%@'", transcript);
 
+            // Инкрементируем поколение ДО отмены task — чтобы стейл-колбэк (error/isFinal)
+            // от отменённого task не прошёл generation-check и не запустил лишний restart.
+            self.taskGeneration++;
+
             // Отменяем task, НО движок и tap остаются.
-            // Буферы от tap будут уходить в nil-объект (recognitionRequest=nil) — no-op.
+            // Буферы от tap уходят в nil → no-op.
             // _startNewTask при query-режиме переустановит tap с новым request'ом.
             [self.recognitionRequest endAudio];
             [self.recognitionTask cancel];
