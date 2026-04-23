@@ -214,24 +214,25 @@
     self.connectedDeviceName = peripheral.name;
     self.connectionState = BluetoothConnectionStateConnected;
 
-    // Регистрируем периферию в SDK для полноценной работы
-    [[QCSDKManager shareInstance] addPeripheral:peripheral finished:^(BOOL success) {
-        if (success) {
-            NSLog(@"[TARSBluetoothManager] Очки успешно добавлены в QCSDKManager");
-        } else {
-            NSLog(@"[TARSBluetoothManager] Ошибка добавления очков в QCSDKManager");
-        }
-    }];
-
     NSLog(@"[TARSBluetoothManager] Подключено к устройству: %@", peripheral.name ?: @"(без имени)");
-
-    if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidConnect)]) {
-        [self.delegate bluetoothManagerDidConnect];
-    }
 
     if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidChangeConnectionState:)]) {
         [self.delegate bluetoothManagerDidChangeConnectionState:BluetoothConnectionStateConnected];
     }
+
+    // Регистрируем периферию в SDK — вызываем setupSDK ТОЛЬКО после завершения регистрации
+    [[QCSDKManager shareInstance] addPeripheral:peripheral finished:^(BOOL success) {
+        if (success) {
+            NSLog(@"[TARSBluetoothManager] Очки добавлены в QCSDKManager — запускаем SDK");
+            if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidConnect)]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self.delegate bluetoothManagerDidConnect];
+                });
+            }
+        } else {
+            NSLog(@"[TARSBluetoothManager] Ошибка добавления очков в QCSDKManager");
+        }
+    }];
 }
 
 - (void)centralManager:(CBCentralManager *)central
