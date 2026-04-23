@@ -160,7 +160,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [[GatewayService shared] cancelCurrentRequest];
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:nil];
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:^(BOOL __unused s, NSError * __unused _e){}];
     self.isBusy = NO;
     // Возвращаемся в обычный hotword-режим
     [[TARSHotwordDetector shared] startListening];
@@ -262,7 +262,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     if (message.length == 0) return;
 
     // Сигнал очкам: думаем
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:nil];
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
     self.isBusy = YES;
     // Переключаем hotword-детектор в cancel-режим: слушаем "хватит" вместо "ТАРС"
     [[TARSHotwordDetector shared] startListeningForCancelWord];
@@ -274,7 +274,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     }
 
     switch (self.currentMode) {
-        case TARSRequestModeTranslate:
+        case TARSRequestModeTranslate: {
             [[GatewayService shared] translateText:message
                                           fromLang:@"auto"
                                             toLang:self.translateToLang
@@ -282,22 +282,23 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
                 [self handleServerResponse:translation error:error];
             }];
             break;
-
-        case TARSRequestModeWebSearch:
+        }
+        case TARSRequestModeWebSearch: {
             [[GatewayService shared] sendChatText:message
                                              mode:@"web_search"
                                        completion:^(NSString *answer, NSError *error) {
                 [self handleServerResponse:answer error:error];
             }];
             break;
-
-        default: // TARSRequestModeChat
+        }
+        default: { // TARSRequestModeChat
             [[GatewayService shared] sendChatText:message
                                              mode:@"chat"
                                        completion:^(NSString *answer, NSError *error) {
                 [self handleServerResponse:answer error:error];
             }];
             break;
+        }
     }
 }
 
@@ -321,7 +322,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
         self.isBusy = YES;
         [[TARSHotwordDetector shared] startListeningForCancelWord];
-        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:nil];
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
 
         if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -344,7 +345,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         NSLog(@"[GlassesSDKWrapper] Изображение (цельное, %lu байт)", (unsigned long)imageData.length);
         self.isBusy = YES;
         [[TARSHotwordDetector shared] startListeningForCancelWord];
-        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:nil];
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
 
         [[GatewayService shared] sendVisionImage:imageData
                                             mode:self.pendingVisionMode ?: @"blind"
@@ -449,7 +450,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     if (error || !text) {
         NSLog(@"[GlassesSDKWrapper] Ошибка от сервера: %@", error.localizedDescription);
         // Сигнал очкам: нет сети / ошибка
-        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeNoNet finished:nil];
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeNoNet finished:^(BOOL __unused s, NSError * __unused _e){}];
         self.isBusy = NO;
         [[TARSHotwordDetector shared] startListening];
 
