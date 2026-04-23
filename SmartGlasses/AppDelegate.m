@@ -6,7 +6,7 @@
 //
 
 #import "AppDelegate.h"
-#import "TARSBluetoothManager.h"
+#import "BluetoothManager.h"
 #import "GatewayService.h"
 #import "GlassesSDKWrapper.h"
 #import "TTSService.h"
