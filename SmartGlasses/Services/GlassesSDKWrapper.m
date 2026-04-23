@@ -48,6 +48,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 /// Распознаватель речи (держим сильную ссылку пока живёт задача)
 @property (nonatomic, strong) SFSpeechRecognizer *speechRecognizer;
 
+/// Отложенный блок активации голоса (700мс после хотворда) — можно отменить при teardown
+@property (nonatomic, copy, nullable) dispatch_block_t pendingVoiceActivation;
+
 @end
 
 @implementation GlassesSDKWrapper
@@ -173,6 +176,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 }
 
 - (void)teardownSDK {
+    [self _cancelPendingVoiceActivation];
     [QCSDKManager shareInstance].delegate = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyRetrieveFinish object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyD2P object:nil];
@@ -203,6 +207,11 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         NSLog(@"[GlassesSDKWrapper] Занят — игнорируем активацию");
         return;
     }
+    // Если SDK был деактивирован (teardown) — прекращаем рекурсивный retry
+    if ([QCSDKManager shareInstance].delegate != self) {
+        NSLog(@"[GlassesSDKWrapper] SDK неактивен — отмена активации");
+        return;
+    }
 
     // Если периферия занята другой командой — повторим через 500 мс
     if (![QCSDKCmdCreator isPeripheralFreeNow]) {
@@ -226,7 +235,12 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 /// Отменяет текущую операцию — работает и во время HTTP-запроса, и во время TTS
 - (void)cancelCurrentOperation {
+    [self _cancelPendingVoiceActivation];
     NSLog(@"[GlassesSDKWrapper] Прерывание текущей операции");
+    if (self.currentMode == TARSRequestModeTranslate) {
+        [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeTranslateStop
+                               success:^{} fail:^(NSInteger __unused c){}];
+    }
     [[GatewayService shared] cancelCurrentRequest];
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
@@ -332,6 +346,11 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 - (void)didReceiveAIChatTextMessage:(NSString *)message {
     NSLog(@"[GlassesSDKWrapper] STT текст: %@", message);
     if (message.length == 0) return;
+    // Защита от повторного входа: SDK может вызвать этот метод напрямую, пока isBusy = YES
+    if (self.isBusy) {
+        NSLog(@"[GlassesSDKWrapper] Уже занят — игнорируем дублирующий STT-текст");
+        return;
+    }
 
     // Сигнал очкам: думаем
     [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
@@ -493,6 +512,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 /// JLOpusDecoderDelegate — накапливаем декодированный PCM
 - (void)opusDecoder:(JLOpusDecoder *)decoder Data:(NSData *)data error:(NSError *)error {
+    if (error) {
+        NSLog(@"[GlassesSDKWrapper] Opus decode error: %@", error.localizedDescription);
+    }
     if (data.length > 0) {
         [self.voicePCMBuffer appendData:data];
     }
@@ -516,9 +538,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     }
 
     self.speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"ru-RU"]];
-    if (!self.speechRecognizer.isAvailable) {
-        // Fallback — без ограничения на on-device
-        self.speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"ru-RU"]];
+    if (!self.speechRecognizer || !self.speechRecognizer.isAvailable) {
+        NSLog(@"[GlassesSDKWrapper] ru-RU недоступен, fallback на en-US");
+        self.speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"en-US"]];
     }
 
     SFSpeechAudioBufferRecognitionRequest *request = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
@@ -605,14 +627,19 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 - (void)hotwordDetected {
     NSLog(@"[GlassesSDKWrapper] Hotword 'ТАРС' обнаружен");
     [self setMode:TARSRequestModeChat];
-    // Задержка 700мс: за это время хвост слова "ТАРС" с микрофона очков успевает стихнуть,
+    // Задержка 700мс: хвост слова "ТАРС" с микрофона очков успевает затихнуть,
     // иначе очки захватывают его в запись и сразу шлют как "запрос".
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (!self.isBusy) {
-            [self activateVoiceInput];
+    // Блок сохраняем — чтобы отменить если придёт teardown или cancelCurrentOperation.
+    __weak typeof(self) weakSelf = self;
+    dispatch_block_t block = dispatch_block_create(0, ^{
+        weakSelf.pendingVoiceActivation = nil;
+        if (!weakSelf.isBusy) {
+            [weakSelf activateVoiceInput];
         }
     });
+    self.pendingVoiceActivation = block;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), block);
 }
 
 - (void)cancelWordDetected {
@@ -673,13 +700,23 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     }
 
     NSLog(@"[GlassesSDKWrapper] Ответ: %@", [text substringToIndex:MIN(80, text.length)]);
-    // TTSService возьмёт управление и вызовет ttsServiceDidFinishSpeaking
-    [[TTSService shared] speakText:text];
 
-    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self.delegate glassesSDKWrapperDidFinishProcessing];
-        });
+    // Для режима перевода завершаем режим на очках до начала TTS
+    if (self.currentMode == TARSRequestModeTranslate) {
+        [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeTranslateStop
+                               success:^{}
+                                  fail:^(NSInteger __unused c){}];
+    }
+
+    // TTSService берёт управление; он вызовет ttsServiceDidFinishSpeaking когда закончит.
+    // glassesSDKWrapperDidFinishProcessing намеренно НЕ вызываем здесь — только после TTS.
+    [[TTSService shared] speakText:text];
+}
+
+- (void)_cancelPendingVoiceActivation {
+    if (self.pendingVoiceActivation) {
+        dispatch_block_cancel(self.pendingVoiceActivation);
+        self.pendingVoiceActivation = nil;
     }
 }
 

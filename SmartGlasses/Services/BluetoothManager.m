@@ -28,6 +28,9 @@
 /// Список найденных устройств при сканировании
 @property (nonatomic, strong) NSMutableArray<CBPeripheral *> *discoveredPeripherals;
 
+/// Блок автоостановки сканирования через 30с (храним чтобы отменить при ручной остановке)
+@property (nonatomic, copy, nullable) dispatch_block_t scanTimeoutBlock;
+
 /// Текущее состояние соединения (внутреннее, с возможностью записи)
 @property (nonatomic, assign, readwrite) BluetoothConnectionState connectionState;
 
@@ -89,16 +92,22 @@
     [self.centralManager scanForPeripheralsWithServices:nil options:scanOptions];
     NSLog(@"[TARSBluetoothManager] Начато сканирование Bluetooth-устройств");
 
-    NSLog(@"[TARSBluetoothManager] Начато сканирование Bluetooth-устройств");
-
-    // Автоматическая остановка сканирования через 30 секунд
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30.0 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [self stopScanning];
+    // Автоматическая остановка через 30с; блок сохраняем для отмены при ручном stopScanning
+    __weak typeof(self) weakSelf = self;
+    dispatch_block_t timeout = dispatch_block_create(0, ^{
+        weakSelf.scanTimeoutBlock = nil;
+        [weakSelf stopScanning];
     });
+    self.scanTimeoutBlock = timeout;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), timeout);
 }
 
 - (void)stopScanning {
+    if (self.scanTimeoutBlock) {
+        dispatch_block_cancel(self.scanTimeoutBlock);
+        self.scanTimeoutBlock = nil;
+    }
     [self.centralManager stopScan];
 
     if (self.connectionState == BluetoothConnectionStateScanning) {
@@ -224,12 +233,13 @@
     }
 
     // Регистрируем периферию в SDK — вызываем setupSDK ТОЛЬКО после завершения регистрации
+    __weak typeof(self) weakSelf = self;
     [[QCSDKManager shareInstance] addPeripheral:peripheral finished:^(BOOL success) {
         if (success) {
             NSLog(@"[TARSBluetoothManager] Очки добавлены в QCSDKManager — запускаем SDK");
-            if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidConnect)]) {
+            if (weakSelf.delegate && [weakSelf.delegate respondsToSelector:@selector(bluetoothManagerDidConnect)]) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [self.delegate bluetoothManagerDidConnect];
+                    [weakSelf.delegate bluetoothManagerDidConnect];
                 });
             }
         } else {
