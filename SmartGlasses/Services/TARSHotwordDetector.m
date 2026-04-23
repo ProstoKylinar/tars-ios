@@ -106,37 +106,25 @@ static NSArray<NSString *> *kCancelKeywords;
     [self _cancelQueryTimeout];
     self.isInCancelMode = NO;
     self.isInQueryMode = NO;
-
-    if (self.audioEngine.isRunning) {
-        // Движок уже работает — просто рестартуем recognition task
-        [self _startNewTask];
-    } else {
-        [self _startEngine];
-    }
+    // Всегда полный рестарт: переиспользование работающего движка даёт пустой STT
+    [self stopListening];
+    [self _startEngine];
 }
 
 - (void)startListeningForCancelWord {
     [self _cancelQueryTimeout];
     self.isInCancelMode = YES;
     self.isInQueryMode = NO;
-
-    if (self.audioEngine.isRunning) {
-        [self _startNewTask];
-    } else {
-        [self _startEngine];
-    }
+    [self stopListening];
+    [self _startEngine];
 }
 
 - (void)startListeningForQuery {
     [self _cancelQueryTimeout];
     self.isInCancelMode = NO;
     self.isInQueryMode = YES;
-
-    if (self.audioEngine.isRunning) {
-        [self _startNewTask];
-    } else {
-        [self _startEngine];
-    }
+    [self stopListening];
+    [self _startEngine];
     [self _scheduleQueryTimeout];
 }
 
