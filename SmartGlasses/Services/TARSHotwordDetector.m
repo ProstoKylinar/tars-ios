@@ -76,7 +76,8 @@ static NSArray<NSString *> *kCancelKeywords;
         if (!_speechRecognizer || !_speechRecognizer.isAvailable) {
             _speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"en-US"]];
         }
-        _audioEngine = [[AVAudioEngine alloc] init];
+        // Движок пересоздаётся перед каждым запуском в _startEngine
+        _audioEngine = nil;
         _isListening = NO;
     }
     return self;
@@ -132,11 +133,12 @@ static NSArray<NSString *> *kCancelKeywords;
 
     NSError *error = nil;
 
-    // Настраиваем аудиосессию для фонового прослушивания
+    // Настраиваем аудиосессию.
+    // Без AllowBluetooth: BLE-очки не поддерживают HFP mic, эта опция только мешает
+    // маршрутизации и может направить ввод через BT вместо встроенного mic iPhone.
     AVAudioSession *session = [AVAudioSession sharedInstance];
     [session setCategory:AVAudioSessionCategoryPlayAndRecord
-             withOptions:AVAudioSessionCategoryOptionDefaultToSpeaker |
-                         AVAudioSessionCategoryOptionAllowBluetooth
+             withOptions:AVAudioSessionCategoryOptionDefaultToSpeaker
                    error:&error];
     if (error) {
         NSLog(@"[TARSHotword] Ошибка настройки AVAudioSession: %@", error.localizedDescription);
@@ -147,6 +149,11 @@ static NSArray<NSString *> *kCancelKeywords;
         NSLog(@"[TARSHotword] Ошибка активации AVAudioSession: %@", error.localizedDescription);
         return;
     }
+
+    // Пересоздаём движок перед каждым запуском — после stop+removeTap
+    // inputNode.outputFormatForBus может вернуть некорректный формат на том же экземпляре,
+    // и аудиоданные перестают поступать в recognition request.
+    self.audioEngine = [[AVAudioEngine alloc] init];
 
     // Создаём запрос на распознавание.
     // Предпочитаем on-device чтобы не гнать аудио в Apple, но только если модель скачана.
@@ -267,8 +274,9 @@ static NSArray<NSString *> *kCancelKeywords;
         self.queryTimeoutBlock = nil;
     }
 
-    [self.audioEngine stop];
+    // Tap снимаем ДО остановки движка — после stop inputNode может быть невалиден
     [self.audioEngine.inputNode removeTapOnBus:0];
+    [self.audioEngine stop];
     [self.recognitionRequest endAudio];
     [self.recognitionTask cancel];
 
