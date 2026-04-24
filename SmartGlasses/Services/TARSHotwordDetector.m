@@ -259,11 +259,10 @@ static NSArray<NSString *> *kCancelKeywords;
     SFSpeechAudioBufferRecognitionRequest *request = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
     request.shouldReportPartialResults = YES;
     if (self.isInQueryMode) {
-        // Server-based для query: on-device Russian модель ненадёжна для длинных фраз,
-        // и всё равно текст уйдёт на наш gateway-сервер.
         request.taskHint = SFSpeechRecognitionTaskHintDictation;
         if (@available(iOS 13.0, *)) {
-            request.requiresOnDeviceRecognition = NO;
+            // Пробуем on-device: server-based тоже не даёт результатов, а offline работа важна
+            request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition;
         }
     } else {
         request.taskHint = SFSpeechRecognitionTaskHintSearch;
@@ -341,6 +340,24 @@ static NSArray<NSString *> *kCancelKeywords;
           modeLabel,
           self.recognitionTask ? @"OK" : @"nil",
           self.recognitionTask ? (long)self.recognitionTask.state : -1L);
+
+    // Диагностика: периодически логируем состояние task в query-режиме.
+    // state: 0=starting, 1=running, 2=finishing, 3=canceling, 4=completed
+    if (self.isInQueryMode) {
+        __weak SFSpeechRecognitionTask *weakTask = self.recognitionTask;
+        for (NSTimeInterval t = 1.0; t <= 7.0; t += 2.0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (!weakSelf || weakSelf.taskGeneration != generation) return;
+                SFSpeechRecognitionTask *tk = weakTask;
+                NSLog(@"[TARSHotword] +%.0fs gen=%ld task=%@ state=%ld buffers=%ld",
+                      t, (long)generation,
+                      tk ? @"alive" : @"DEAD",
+                      tk ? (long)tk.state : -1L,
+                      (long)weakSelf.queryTapBufferCount);
+            });
+        }
+    }
 }
 
 /// Запускает перезапуск задачи через 0.3с (вызывается при isFinal/error в hotword/cancel режиме)
