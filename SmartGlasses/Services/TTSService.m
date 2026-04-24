@@ -11,6 +11,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <QCSDK/QCSDKCmdCreator.h>
 #import <QCSDK/QCDFU_Utils.h>
+#import <AudioToolbox/AudioToolbox.h>
 
 @interface TTSService () <AVSpeechSynthesizerDelegate>
 
@@ -84,6 +85,10 @@
 
 - (void)continueSpeaking {
     [self.synthesizer continueSpeaking];
+}
+
+- (void)playBeep {
+    AudioServicesPlaySystemSound(1057);
 }
 
 #pragma mark - AVSpeechSynthesizerDelegate

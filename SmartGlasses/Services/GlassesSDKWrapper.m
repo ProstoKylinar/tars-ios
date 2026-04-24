@@ -183,18 +183,23 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 }
 
 - (void)activateVoiceInput {
+    [self _cancelPendingVoiceActivation];
+
     if (self.isBusy) {
         NSLog(@"[GlassesSDKWrapper] Занят — игнорируем активацию");
         return;
     }
+
     if ([QCSDKManager shareInstance].delegate != self) {
         NSLog(@"[GlassesSDKWrapper] SDK неактивен — отмена активации");
         return;
     }
 
     NSLog(@"[GlassesSDKWrapper] Активация голосового ввода (iPhone mic, режим: %ld)", (long)self.currentMode);
+
     self.isBusy = YES;
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart
+                            finished:^(BOOL __unused s, NSError * __unused e) {}];
 
     if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -202,8 +207,6 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         });
     }
 
-    // Используем iPhone mic для STT: очки отдают только ~160мс буфера при SpeechRecognition,
-    // iPhone mic записывает запрос целиком. Cancel-слова тоже проверяются внутри query-режима.
     [[TARSHotwordDetector shared] startListeningForQuery];
 }
 
@@ -214,18 +217,30 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 /// Отменяет текущую операцию — работает и во время HTTP-запроса, и во время TTS
 - (void)cancelCurrentOperation {
     [self _cancelPendingVoiceActivation];
+
     NSLog(@"[GlassesSDKWrapper] Прерывание текущей операции");
+
     if (self.currentMode == TARSRequestModeTranslate) {
         [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeTranslateStop
-                               success:^{} fail:^(NSInteger __unused c){}];
+                               success:^{}
+                                  fail:^(NSInteger __unused c){}];
     }
+
     [[GatewayService shared] cancelCurrentRequest];
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:^(BOOL __unused s, NSError * __unused _e){}];
+
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop
+                            finished:^(BOOL __unused s, NSError * __unused e) {}];
+
     self.isBusy = NO;
-    // Возвращаемся в обычный hotword-режим
-    [[TARSHotwordDetector shared] startListening];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!self.isBusy) {
+            [[TARSHotwordDetector shared] startListening];
+        }
+    });
 
     if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -481,24 +496,38 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 - (void)hotwordDetected {
     NSLog(@"[GlassesSDKWrapper] Hotword 'ТАРС' обнаружен");
-    [self setMode:TARSRequestModeChat];
-
-    // Короткий звуковой сигнал — пользователь понимает что можно говорить запрос
     AudioServicesPlaySystemSound(1057);
 
-    // Задержка 700мс: хвост слова "ТАРС" с микрофона успевает затихнуть,
-    // иначе он попадает в начало query-записи.
-    // Блок сохраняем — чтобы отменить если придёт teardown или cancelCurrentOperation.
+    [self _cancelPendingVoiceActivation];
+
+    if (self.isBusy) {
+        NSLog(@"[GlassesSDKWrapper] Hotword во время busy-состояния — игнорируем");
+        return;
+    }
+
+    [self setMode:TARSRequestModeChat];
+    AudioServicesPlaySystemSound(1057);
+
     __weak typeof(self) weakSelf = self;
     dispatch_block_t block = dispatch_block_create(0, ^{
-        weakSelf.pendingVoiceActivation = nil;
-        if (!weakSelf.isBusy) {
-            [weakSelf activateVoiceInput];
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+
+        self.pendingVoiceActivation = nil;
+
+        if (self.isBusy) {
+            NSLog(@"[GlassesSDKWrapper] Отложенная активация отменена: уже busy");
+            return;
         }
+
+        [self activateVoiceInput];
     });
+
     self.pendingVoiceActivation = block;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), block);
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(),
+                   block);
 }
 
 - (void)cancelWordDetected {
@@ -508,20 +537,24 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 - (void)queryTranscribed:(NSString *)text {
     NSLog(@"[GlassesSDKWrapper] iPhone STT: '%@'", text);
-    if (!self.isBusy) return; // уже отменено
 
-    if (text.length == 0) {
+    if (!self.isBusy) {
+        NSLog(@"[GlassesSDKWrapper] queryTranscribed после отмены — игнорируем");
+        return;
+    }
+
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
         NSLog(@"[GlassesSDKWrapper] Пустой STT — отмена");
         [self cancelCurrentOperation];
         return;
     }
-
-    // Переключаемся в cancel-режим пока сервер думает
+    
     [[TARSHotwordDetector shared] startListeningForCancelWord];
 
     switch (self.currentMode) {
         case TARSRequestModeTranslate: {
-            [[GatewayService shared] translateText:text
+            [[GatewayService shared] translateText:trimmed
                                           fromLang:@"auto"
                                             toLang:self.translateToLang
                                         completion:^(NSString *translation, NSError *error) {
@@ -529,16 +562,18 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
             }];
             break;
         }
+
         case TARSRequestModeWebSearch: {
-            [[GatewayService shared] sendChatText:text
+            [[GatewayService shared] sendChatText:trimmed
                                              mode:@"web_search"
                                        completion:^(NSString *answer, NSError *error) {
                 [self handleServerResponse:answer error:error];
             }];
             break;
         }
+
         default: {
-            [[GatewayService shared] sendChatText:text
+            [[GatewayService shared] sendChatText:trimmed
                                              mode:@"chat"
                                        completion:^(NSString *answer, NSError *error) {
                 [self handleServerResponse:answer error:error];

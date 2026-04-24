@@ -49,6 +49,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Возобновить воспроизведение
 - (void)continueSpeaking;
 
+- (void)playBeep;
+
 @end
 
 NS_ASSUME_NONNULL_END
