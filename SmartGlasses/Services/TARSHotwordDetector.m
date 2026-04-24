@@ -25,6 +25,9 @@ static NSArray<NSString *> *kCancelKeywords;
 @interface TARSHotwordDetector ()
 
 @property (nonatomic, strong) SFSpeechRecognizer *speechRecognizer;
+/// Отдельный recognizer для query-режима. Обязательно strong: task не удерживает recognizer,
+/// если его потерять — task молча умирает без вызова resultHandler.
+@property (nonatomic, strong, nullable) SFSpeechRecognizer *activeQueryRecognizer;
 @property (nonatomic, strong, nullable) AVAudioEngine *audioEngine;
 @property (nonatomic, strong, nullable) SFSpeechAudioBufferRecognitionRequest *recognitionRequest;
 @property (nonatomic, strong, nullable) SFSpeechRecognitionTask *recognitionTask;
@@ -142,6 +145,7 @@ static NSArray<NSString *> *kCancelKeywords;
     [self.recognitionTask cancel];
     self.recognitionRequest = nil;
     self.recognitionTask = nil;
+    self.activeQueryRecognizer = nil;
 
     self.isListening = NO;
     self.isInCancelMode = NO;
@@ -244,8 +248,12 @@ static NSArray<NSString *> *kCancelKeywords;
         if (!recognizer || !recognizer.isAvailable) {
             recognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"en-US"]];
         }
+        // Критично: task не удерживает recognizer сильной ссылкой на iOS 17+.
+        // Без strong property recognizer deallocится и task молча умирает.
+        self.activeQueryRecognizer = recognizer;
     } else {
         recognizer = self.speechRecognizer;
+        self.activeQueryRecognizer = nil;
     }
 
     SFSpeechAudioBufferRecognitionRequest *request = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
