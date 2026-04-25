@@ -45,8 +45,8 @@
     self.backgroundColor = UIColor.clearColor;
 
     // Иконка
-    UIImageViewSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:64
-                                                                                          weight:UIImageSymbolWeightLight];
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:64
+                                                                                      weight:UIImageSymbolWeightLight];
     _iconView = [[UIImageView alloc] init];
     _iconView.preferredSymbolConfiguration = cfg;
     _iconView.contentMode = UIViewContentModeScaleAspectFit;
@@ -188,7 +188,6 @@ static NSString *const kCellID = @"SlideCell";
     logo.text = @"TARS";
     logo.font = TARS_FONT_LABEL;
     logo.textColor = TARS_TEXT_MUTED;
-    logo.letterSpacing = 3.0;
     [self.view addSubview:logo];
 
     // ── Constraints ────────────────────────────────────────────────────────────
