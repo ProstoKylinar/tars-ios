@@ -285,7 +285,23 @@
 }
 
 - (void)_chipTapped:(UIButton *)sender {
-    [self _setActiveChip:sender.tag];
+    NSInteger index = sender.tag;
+    [self _setActiveChip:index];
+
+    // Очки должны быть подключены
+    if (!self.bluetoothManager.isConnected) {
+        [self _alert:@"Очки не подключены" msg:@"Подключите очки чтобы использовать этот режим."];
+        return;
+    }
+
+    static TARSRequestMode const modeMap[] = {
+        TARSRequestModeChat,
+        TARSRequestModeVision,
+        TARSRequestModeWebSearch,
+        TARSRequestModeTranslate,
+    };
+    TARSRequestMode mode = modeMap[index];
+    [self.glassesWrapper triggerAction:mode];
 }
 
 - (void)_setActiveChip:(NSInteger)index {

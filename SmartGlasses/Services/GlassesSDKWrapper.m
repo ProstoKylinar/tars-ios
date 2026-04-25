@@ -234,6 +234,63 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [self cancelCurrentOperation];
 }
 
+- (BOOL)triggerAction:(TARSRequestMode)mode {
+    // Очки должны быть подключены и SDK активен
+    if ([QCSDKManager shareInstance].delegate != self) {
+        NSLog(@"[GlassesSDKWrapper] triggerAction: SDK неактивен");
+        return NO;
+    }
+    if (self.isBusy) {
+        // Если занято — прерываем и перезапускаем с новым режимом
+        [self cancelCurrentOperation];
+    }
+
+    [self setMode:mode];
+
+    if (mode == TARSRequestModeVision) {
+        // Камера: запускаем фото так же как DoubleTap
+        self.pendingVisionMode = (self.visionMode == GlassesVisionModeGeneral) ? @"general" : @"blind";
+        self.pendingVisionQuestion = nil;
+        [self.imageBuffer setLength:0];
+
+        if (self.visionMode == GlassesVisionModeGeneral) {
+            self.isWaitingForVisionQuestion = YES;
+            self.isBusy = YES;
+            [[TARSHotwordDetector shared] startListeningForQuery];
+        } else {
+            self.isWaitingForVisionQuestion = NO;
+            self.pendingVisionQuestion = @"";
+        }
+
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart
+                                finished:^(BOOL __unused s, NSError * __unused _e){}];
+        self.isBusy = YES;
+
+        if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self.delegate glassesSDKWrapperDidStartProcessing];
+            });
+        }
+
+        [QCSDKCmdCreator takeAIImageWithSharpnessLevel:QGAIImageSharpnessLevel3
+                                               success:^{ NSLog(@"[GlassesSDKWrapper] Кнопка Камера: фото запущено"); }
+                                                  fail:^(NSInteger code) {
+            NSLog(@"[GlassesSDKWrapper] Кнопка Камера: ошибка фото %ld", (long)code);
+            [self cancelCurrentOperation];
+        }];
+    } else {
+        // Chat / WebSearch / Translate — активируем голосовой ввод
+        if (mode == TARSRequestModeTranslate) {
+            [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeTranslateStart
+                                   success:^{}
+                                      fail:^(NSInteger __unused c){}];
+        }
+        [self activateVoiceInput];
+    }
+
+    return YES;
+}
+
 /// Отменяет текущую операцию — работает и во время HTTP-запроса, и во время TTS
 - (void)cancelCurrentOperation {
     [self _cancelPendingVoiceActivation];

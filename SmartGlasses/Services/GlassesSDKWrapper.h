@@ -88,6 +88,12 @@ typedef NS_ENUM(NSInteger, GlassesVisionMode) {
 /// Остановить текущее воспроизведение ответа
 - (void)stopCurrentResponse;
 
+/// Запустить действие выбранного режима из UI (чипы на главном экране).
+/// Chat/Search/Translate → устанавливает режим + активирует голосовой ввод.
+/// Vision → устанавливает режим + делает фото с очков.
+/// Возвращает NO если очки не подключены или уже занято.
+- (BOOL)triggerAction:(TARSRequestMode)mode;
+
 @end
 
 NS_ASSUME_NONNULL_END
