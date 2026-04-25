@@ -43,6 +43,12 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 /// Отложенный блок активации голоса (700мс после хотворда) — можно отменить при teardown
 @property (nonatomic, copy, nullable) dispatch_block_t pendingVoiceActivation;
 
+/// Последовательная очередь для записи фото на диск (чтобы не блокировать BLE-поток)
+@property (nonatomic, strong) dispatch_queue_t photoSaveQueue;
+
+/// Кэшированный путь к папке Documents/TARSPhotos (неизменен в течение сессии)
+@property (nonatomic, copy) NSString *photosDir;
+
 @end
 
 @implementation GlassesSDKWrapper
@@ -67,6 +73,17 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         _translateToLang = savedLang.length > 0 ? savedLang : @"ru";
 
         _visionMode = (GlassesVisionMode)[[NSUserDefaults standardUserDefaults] integerForKey:kVisionModeKey];
+
+        // Очередь для записи фото: последовательная, чтобы записи не конкурировали
+        _photoSaveQueue = dispatch_queue_create("tars.photo.save", DISPATCH_QUEUE_SERIAL);
+
+        // Создаём папку TARSPhotos один раз при запуске; кэшируем путь
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        _photosDir = [docs stringByAppendingPathComponent:@"TARSPhotos"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:_photosDir
+                                    withIntermediateDirectories:YES
+                                                     attributes:nil
+                                                         error:nil];
 
         // Делегат ставим сразу — не теряем события при любом порядке инициализации
         [QCSDKManager shareInstance].delegate = self;
@@ -427,10 +444,45 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     }
 }
 
+/// Сохраняет JPEG асинхронно в Documents/TARSPhotos/ и уведомляет делегата
+- (void)_savePhotoToDisk:(NSData *)jpeg {
+    // Статический форматтер: NSDateFormatter дорог при инициализации (~1мс)
+    static NSDateFormatter *fmt;
+    static dispatch_once_t fmtOnce;
+    dispatch_once(&fmtOnce, ^{
+        fmt = [[NSDateFormatter alloc] init];
+        fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; // стабильный формат в любой локали
+        fmt.dateFormat = @"yyyyMMdd_HHmmss";
+    });
+
+    // Имя файла берём сразу (дата — текущий момент вызова, до dispatch)
+    NSString *filename = [[fmt stringFromDate:[NSDate date]] stringByAppendingString:@".jpg"];
+    NSString *path = [self.photosDir stringByAppendingPathComponent:filename];
+
+    // Запись идёт в фоне: JPEG может быть 1–3 МБ, не блокируем BLE/main-поток
+    dispatch_async(self.photoSaveQueue, ^{
+        BOOL ok = [jpeg writeToFile:path atomically:YES];
+        NSLog(@"[GlassesSDKWrapper] Фото %@: %@", ok ? @"сохранено" : @"НЕ сохранено", path);
+
+        if (ok) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidSavePhoto)]) {
+                    [self.delegate glassesSDKWrapperDidSavePhoto];
+                }
+            });
+        }
+    });
+}
+
 /// Отправляет собранное фото (+ опциональный вопрос) на /vision
 - (void)_sendPendingVisionRequest {
     NSData *jpeg = [self.imageBuffer copy];
     [self.imageBuffer setLength:0];
+
+    // Сохраняем каждое фото с очков на диск
+    if (jpeg.length > 0) {
+        [self _savePhotoToDisk:jpeg];
+    }
 
     NSString *visionMode = self.pendingVisionMode ?: @"blind";
     NSString *question = self.pendingVisionQuestion.length > 0 ? self.pendingVisionQuestion : nil;
@@ -498,7 +550,13 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 }
 
 - (void)didStopAIChatReplyVoicePlayback {
-    // Пользователь прервал воспроизведение на очках
+    // Очки присылают этот колбэк ожидая BLE-аудио (JLAudioUnitPlayer), которое мы не шлём.
+    // TTS идёт через AVSpeechSynthesizer → Bluetooth A2DP — очки играют как обычное BT-аудио.
+    // Пока isBusy=YES (воспроизводим ответ) — игнорируем. Иначе — пользователь прервал жестом.
+    if (self.isBusy) {
+        NSLog(@"[GlassesSDKWrapper] didStopAIChatReplyVoicePlayback: идёт TTS — игнорируем");
+        return;
+    }
     [[TTSService shared] stopSpeaking];
 }
 
@@ -591,6 +649,14 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     if (trimmed.length == 0) {
         NSLog(@"[GlassesSDKWrapper] Пустой STT — отмена");
         [self cancelCurrentOperation];
+        return;
+    }
+
+    // Голосовая команда «сделай фото» — запускаем камеру вместо отправки в LLM
+    if ([self _isPhotoVoiceCommand:trimmed]) {
+        NSLog(@"[GlassesSDKWrapper] Голосовая фото-команда: '%@'", trimmed);
+        AudioServicesPlaySystemSound(1054); // сигнал: команда принята
+        [self _triggerPhotoViaVoiceCommand];
         return;
     }
 
@@ -702,6 +768,51 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [[TTSService shared] speakText:text];
 }
 
+
+/// Возвращает YES если текст содержит команду сделать фото
+- (BOOL)_isPhotoVoiceCommand:(NSString *)text {
+    static NSArray<NSString *> *keywords;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        keywords = @[
+            @"сделай фото", @"сделай снимок",
+            @"сфотографируй", @"сфоткай",
+            @"сними",          // «сними это», «сними меня»
+            @"сделать фото", @"сделать снимок",
+        ];
+    });
+    NSString *lower = [text lowercaseString];
+    for (NSString *kw in keywords) {
+        if ([lower containsString:kw]) return YES;
+    }
+    return NO;
+}
+
+/// Обрабатывает голосовую фото-команду — запускает камеру очков в blind-режиме
+- (void)_triggerPhotoViaVoiceCommand {
+    [[TARSHotwordDetector shared] stopListening];
+
+    self.pendingVisionMode = @"blind";
+    self.pendingVisionQuestion = @""; // blind mode: вопроса нет
+    self.isWaitingForVisionQuestion = NO;
+    [self.imageBuffer setLength:0];
+
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart
+                             finished:^(BOOL __unused s, NSError * __unused _e){}];
+
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidStartProcessing];
+        });
+    }
+
+    [QCSDKCmdCreator takeAIImageWithSharpnessLevel:QGAIImageSharpnessLevel3
+                                           success:^{ NSLog(@"[GlassesSDKWrapper] Голосовое фото: камера запущена"); }
+                                              fail:^(NSInteger code) {
+        NSLog(@"[GlassesSDKWrapper] Голосовое фото: ошибка камеры %ld", (long)code);
+        [self cancelCurrentOperation];
+    }];
+}
 
 - (void)_cancelPendingVoiceActivation {
     if (self.pendingVoiceActivation) {

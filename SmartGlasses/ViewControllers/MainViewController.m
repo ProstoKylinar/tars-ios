@@ -8,6 +8,7 @@
 
 #import "MainViewController.h"
 #import "SettingsViewController.h"
+#import "PhotoGalleryViewController.h"
 
 /// Названия режимов для отображения в UI
 static NSString *modeTitle(TARSRequestMode mode) {
@@ -30,6 +31,7 @@ static NSString *modeTitle(TARSRequestMode mode) {
 @property (nonatomic, strong) UIButton *connectButton;
 @property (nonatomic, strong) UIButton *serverButton;
 @property (nonatomic, strong) UIButton *settingsButton;
+@property (nonatomic, strong) UIButton *galleryButton;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 
 // Состояние
@@ -95,6 +97,7 @@ static NSString *modeTitle(TARSRequestMode mode) {
     self.connectButton = [self buttonTitle:@"Подключить очки" action:@selector(connectTapped) filled:YES];
     self.serverButton  = [self buttonTitle:@"Проверить сервер" action:@selector(serverTapped) filled:NO];
     self.settingsButton = [self buttonTitle:@"Настройки" action:@selector(settingsTapped) filled:NO];
+    self.galleryButton  = [self buttonTitle:[self galleryButtonTitle] action:@selector(galleryTapped) filled:NO];
 
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
@@ -103,6 +106,7 @@ static NSString *modeTitle(TARSRequestMode mode) {
     [self.view addSubview:self.connectButton];
     [self.view addSubview:self.serverButton];
     [self.view addSubview:self.settingsButton];
+    [self.view addSubview:self.galleryButton];
     [self.view addSubview:self.spinner];
 
     // ── Constraints ───────────────────────────────────────────────────────────
@@ -111,7 +115,8 @@ static NSString *modeTitle(TARSRequestMode mode) {
 
     for (UIView *v in @[glassesCard, serverCard,
                         glassesTitle, self.glassesStatusLabel, self.deviceNameLabel, self.batteryLabel,
-                        serverTitle, self.serverStatusLabel, self.modeLabel]) {
+                        serverTitle, self.serverStatusLabel, self.modeLabel,
+                        self.connectButton, self.serverButton, self.settingsButton, self.galleryButton]) {
         v.translatesAutoresizingMaskIntoConstraints = NO;
     }
 
@@ -163,6 +168,11 @@ static NSString *modeTitle(TARSRequestMode mode) {
         [self.settingsButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
         [self.settingsButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
         [self.settingsButton.heightAnchor constraintEqualToConstant:bh],
+
+        [self.galleryButton.topAnchor constraintEqualToAnchor:self.settingsButton.bottomAnchor constant:12],
+        [self.galleryButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [self.galleryButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [self.galleryButton.heightAnchor constraintEqualToConstant:bh],
     ]];
 }
 
@@ -197,6 +207,42 @@ static NSString *modeTitle(TARSRequestMode mode) {
     vc.gatewayService = self.gatewayService;
     [self presentViewController:[[UINavigationController alloc] initWithRootViewController:vc]
                        animated:YES completion:nil];
+}
+
+- (void)galleryTapped {
+    PhotoGalleryViewController *vc = [[PhotoGalleryViewController alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    nav.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+/// Возвращает заголовок кнопки галереи с количеством сохранённых фото.
+/// Вызывать только из фонового потока — выполняет I/O.
+- (NSString *)galleryButtonTitle {
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *photosDir = [docs stringByAppendingPathComponent:@"TARSPhotos"];
+    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:photosDir error:nil];
+    NSUInteger count = [[files filteredArrayUsingPredicate:
+        [NSPredicate predicateWithFormat:@"self ENDSWITH[c] '.jpg'"]] count];
+    return count > 0
+        ? [NSString stringWithFormat:@"Фото с очков (%lu)", (unsigned long)count]
+        : @"Фото с очков";
+}
+
+/// Обновляет заголовок кнопки галереи: I/O в фоне, UI-обновление на main
+- (void)refreshGalleryButtonTitle {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *title = [self galleryButtonTitle];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (@available(iOS 15.0, *)) {
+                UIButtonConfiguration *cfg = self.galleryButton.configuration;
+                cfg.title = title;
+                self.galleryButton.configuration = cfg;
+            } else {
+                [self.galleryButton setTitle:title forState:UIControlStateNormal];
+            }
+        });
+    });
 }
 
 #pragma mark - TARSBluetoothManagerDelegate
@@ -293,6 +339,11 @@ static NSString *modeTitle(TARSRequestMode mode) {
         self.serverStatusLabel.text = @"Готов";
         self.serverStatusLabel.textColor = [UIColor systemGreenColor];
     });
+}
+
+- (void)glassesSDKWrapperDidSavePhoto {
+    // Фото успешно записано на диск — обновляем счётчик на кнопке
+    [self refreshGalleryButtonTitle];
 }
 
 - (void)glassesSDKWrapperDidUpdateBatteryLevel:(NSInteger)level isCharging:(BOOL)isCharging {

@@ -164,9 +164,14 @@ static NSArray<NSString *> *kCancelKeywords;
     NSError *error = nil;
     AVAudioSession *session = [AVAudioSession sharedInstance];
 
+    // AllowBluetooth = HFP mic через BT (НЕ нужен — iPhone mic используется, а не BT-mic очков).
+    // AllowBluetoothA2DP = вывод звука через BT A2DP (нужен — иначе беепы идут в динамик телефона,
+    // а не в очки, пока AVAudioEngine активен).
+    // DefaultToSpeaker = фоллбэк на динамик если BT недоступен.
     [session setCategory:AVAudioSessionCategoryPlayAndRecord
-                   mode:AVAudioSessionModeVoiceChat
-                options:AVAudioSessionCategoryOptionAllowBluetooth
+                   mode:AVAudioSessionModeDefault
+                options:AVAudioSessionCategoryOptionAllowBluetoothA2DP
+                       | AVAudioSessionCategoryOptionDefaultToSpeaker
                   error:&error];
     if (error) {
         NSLog(@"[TARSHotword] Ошибка настройки AVAudioSession: %@", error.localizedDescription);

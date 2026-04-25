@@ -55,6 +55,9 @@ typedef NS_ENUM(NSInteger, GlassesVisionMode) {
 /// Критическая ошибка SDK (отвязка устройства и т.п.)
 - (void)glassesSDKWrapperDidFailWithError:(NSError *)error;
 
+/// Вызывается после успешного сохранения фото с очков на диск
+- (void)glassesSDKWrapperDidSavePhoto;
+
 @end
 
 @interface GlassesSDKWrapper : NSObject
