@@ -45,8 +45,8 @@
     UIColor *borderColor = color ?: TARS_BORDER;
     if (animated) {
         CABasicAnimation *anim = [CABasicAnimation animationWithKeyPath:@"borderColor"];
-        anim.fromValue = self.layer.borderColor;
-        anim.toValue   = borderColor.CGColor;
+        anim.fromValue = (__bridge id)self.layer.borderColor;
+        anim.toValue   = (__bridge id)borderColor.CGColor;
         anim.duration  = 0.25;
         [self.layer addAnimation:anim forKey:@"borderGlow"];
     }

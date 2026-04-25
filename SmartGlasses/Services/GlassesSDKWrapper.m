@@ -16,7 +16,6 @@
 #import <QCSDK/OdmBleConstants.h>
 #import <Speech/Speech.h>
 #import <AVFoundation/AVFoundation.h>
-#import <AudioToolbox/AudioToolbox.h>
 
 /// Ключ языка перевода в NSUserDefaults
 static NSString *const kTranslateLangKey = @"TARSTranslateTo";
@@ -309,7 +308,6 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
                 // Параллельно с фото: записываем голосовой вопрос
                 self.isWaitingForVisionQuestion = YES;
                 self.isBusy = YES;
-                AudioServicesPlaySystemSound(1057); // сигнал: говорите вопрос
                 [[TARSHotwordDetector shared] startListeningForQuery];
             } else {
                 self.isWaitingForVisionQuestion = NO;
@@ -593,16 +591,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
     [self setMode:TARSRequestModeChat];
 
-    // Останавливаем движок ДО бипа: пока AVAudioEngine активен, A2DP-поток занят под вход
-    // и AudioServicesPlaySystemSound не может немедленно выйти через BT-динамик очков.
-    // stopListening теперь деактивирует AVAudioSession → A2DP-выход освобождается.
     [[TARSHotwordDetector shared] stopListening];
-
-    // 60мс — минимальный зазор для смены маршрута A2DP после деактивации сессии
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        AudioServicesPlaySystemSound(1057);
-    });
 
     __weak typeof(self) weakSelf = self;
     dispatch_block_t block = dispatch_block_create(0, ^{
@@ -664,13 +653,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         return;
     }
 
-    // Сначала глушим движок → сессия деактивируется → A2DP освобождается.
-    // Потом через 60мс бип гарантированно уходит в очки, а не встаёт в очередь.
     [[TARSHotwordDetector shared] stopListening];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        AudioServicesPlaySystemSound(1054);
-    });
 
     switch (self.currentMode) {
         case TARSRequestModeTranslate: {
@@ -795,11 +778,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 /// Обрабатывает голосовую фото-команду — запускает камеру очков в blind-режиме
 - (void)_triggerPhotoViaVoiceCommand {
-    [[TARSHotwordDetector shared] stopListening]; // сессия деактивируется → A2DP свободен
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        AudioServicesPlaySystemSound(1054); // теперь бип идёт сразу в очки
-    });
+    [[TARSHotwordDetector shared] stopListening];
 
     self.pendingVisionMode = @"blind";
     self.pendingVisionQuestion = @""; // blind mode: вопроса нет
