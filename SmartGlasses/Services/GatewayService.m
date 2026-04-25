@@ -89,10 +89,19 @@ static NSString *const kAuthTokenKey = @"TARSAuthToken";
 - (void)sendVisionImage:(NSData *)imageJPEG
                    mode:(NSString *)mode
              completion:(void (^)(NSString * _Nullable, NSError * _Nullable))completion {
+    [self sendVisionImage:imageJPEG mode:mode question:nil completion:completion];
+}
+
+- (void)sendVisionImage:(NSData *)imageJPEG
+                   mode:(NSString *)mode
+               question:(NSString * _Nullable)question
+             completion:(void (^)(NSString * _Nullable, NSError * _Nullable))completion {
     NSString *base64 = [imageJPEG base64EncodedStringWithOptions:0];
-    NSMutableURLRequest *req = [self POST:@"/api/v1/vision"
-                                     body:@{@"image": base64 ?: @"", @"mode": mode ?: @"general"}
-                                authorized:YES];
+    NSMutableDictionary *body = [@{@"image": base64 ?: @"", @"mode": mode ?: @"general"} mutableCopy];
+    if (question.length > 0) {
+        body[@"question"] = question;
+    }
+    NSMutableURLRequest *req = [self POST:@"/api/v1/vision" body:body authorized:YES];
     [self executeExtractingText:req completion:completion];
 }
 

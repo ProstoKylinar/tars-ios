@@ -29,6 +29,10 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 @property (nonatomic, strong) NSMutableData *imageBuffer;
 /// Режим vision для текущей съёмки
 @property (nonatomic, copy) NSString *pendingVisionMode;
+/// Голосовой вопрос к фото. nil=запись идёт/не запускалась, @""=нет вопроса, строка=вопрос
+@property (nonatomic, copy, nullable) NSString *pendingVisionQuestion;
+/// YES пока ждём голосовой вопрос перед отправкой фото на /vision
+@property (nonatomic, assign) BOOL isWaitingForVisionQuestion;
 
 /// YES — сейчас идёт запрос к серверу или воспроизведение ответа
 @property (nonatomic, assign) BOOL isBusy;
@@ -278,10 +282,23 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
             break;
 
         case QCDeviceTouchActionDoubleTap:
-            // Сфотографировать + vision (режим берётся из настроек)
+            // Фото + Vision. В general-режиме: одновременно записываем голосовой вопрос.
             [self setMode:TARSRequestModeVision];
             self.pendingVisionMode = (self.visionMode == GlassesVisionModeGeneral) ? @"general" : @"blind";
+            self.pendingVisionQuestion = nil;
             [self.imageBuffer setLength:0];
+
+            if (self.visionMode == GlassesVisionModeGeneral) {
+                // Параллельно с фото: записываем голосовой вопрос
+                self.isWaitingForVisionQuestion = YES;
+                self.isBusy = YES;
+                AudioServicesPlaySystemSound(1057); // сигнал: говорите вопрос
+                [[TARSHotwordDetector shared] startListeningForQuery];
+            } else {
+                self.isWaitingForVisionQuestion = NO;
+                self.pendingVisionQuestion = @""; // blind mode: вопроса нет
+            }
+
             [QCSDKCmdCreator takeAIImageWithSharpnessLevel:QGAIImageSharpnessLevel3
                                                    success:^{ NSLog(@"[GlassesSDKWrapper] Фото инициировано"); }
                                                       fail:^(NSInteger code) {
@@ -396,44 +413,56 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
                                          data:(NSData *)data {
     [self.imageBuffer appendData:data];
 
-    // Последний чанк — отправляем на сервер
+    // Последний чанк — отправляем на сервер (или ждём голосовой вопрос)
     if (index == totalCount - 1) {
-        NSLog(@"[GlassesSDKWrapper] Изображение собрано (%lu байт), отправляем", (unsigned long)self.imageBuffer.length);
-        NSData *jpeg = [self.imageBuffer copy];
-        [self.imageBuffer setLength:0];
+        NSLog(@"[GlassesSDKWrapper] Изображение собрано (%lu байт)", (unsigned long)self.imageBuffer.length);
 
-        self.isBusy = YES;
-        [[TARSHotwordDetector shared] startListeningForCancelWord];
-        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
-
-        if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self.delegate glassesSDKWrapperDidStartProcessing];
-            });
+        if (self.isWaitingForVisionQuestion) {
+            // Голос ещё записывается — ждём. queryTranscribed вызовет _sendPendingVisionRequest.
+            NSLog(@"[GlassesSDKWrapper] Ждём голосового вопроса...");
+            return;
         }
 
-        NSString *visionMode = self.pendingVisionMode ?: @"blind";
-        [[GatewayService shared] sendVisionImage:jpeg
-                                            mode:visionMode
-                                      completion:^(NSString *description, NSError *error) {
-            [self handleServerResponse:description error:error];
-        }];
+        [self _sendPendingVisionRequest];
     }
+}
+
+/// Отправляет собранное фото (+ опциональный вопрос) на /vision
+- (void)_sendPendingVisionRequest {
+    NSData *jpeg = [self.imageBuffer copy];
+    [self.imageBuffer setLength:0];
+
+    NSString *visionMode = self.pendingVisionMode ?: @"blind";
+    NSString *question = self.pendingVisionQuestion.length > 0 ? self.pendingVisionQuestion : nil;
+    self.pendingVisionQuestion = nil;
+
+    if (!self.isBusy) self.isBusy = YES;
+    [[TARSHotwordDetector shared] stopListening];
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
+
+    if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.delegate glassesSDKWrapperDidStartProcessing];
+        });
+    }
+
+    NSLog(@"[GlassesSDKWrapper] /vision mode=%@ question=%@", visionMode, question ?: @"нет");
+
+    [[GatewayService shared] sendVisionImage:jpeg
+                                        mode:visionMode
+                                    question:question
+                                  completion:^(NSString *description, NSError *error) {
+        [self handleServerResponse:description error:error];
+    }];
 }
 
 - (void)didReceiveAIChatImageData:(NSData *)imageData {
     // Fallback: если пришёл сразу весь файл (не чанками)
     if (imageData.length > 0) {
         NSLog(@"[GlassesSDKWrapper] Изображение (цельное, %lu байт)", (unsigned long)imageData.length);
-        self.isBusy = YES;
-        [[TARSHotwordDetector shared] startListeningForCancelWord];
-        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
-
-        [[GatewayService shared] sendVisionImage:imageData
-                                            mode:self.pendingVisionMode ?: @"blind"
-                                      completion:^(NSString *description, NSError *error) {
-            [self handleServerResponse:description error:error];
-        }];
+        [self.imageBuffer setLength:0];
+        [self.imageBuffer appendData:imageData];
+        [self _sendPendingVisionRequest];
     }
 }
 
@@ -496,7 +525,6 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 - (void)hotwordDetected {
     NSLog(@"[GlassesSDKWrapper] Hotword 'ТАРС' обнаружен");
-    AudioServicesPlaySystemSound(1057);
 
     [self _cancelPendingVoiceActivation];
 
@@ -506,6 +534,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     }
 
     [self setMode:TARSRequestModeChat];
+    // Сигнал пользователю: hotword услышан, можно говорить
     AudioServicesPlaySystemSound(1057);
 
     __weak typeof(self) weakSelf = self;
@@ -543,14 +572,34 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         return;
     }
 
+    // Vision general mode: сохраняем голосовой вопрос и ждём пока фото соберётся
+    if (self.isWaitingForVisionQuestion) {
+        self.isWaitingForVisionQuestion = NO;
+        NSString *q = [[text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] copy];
+        self.pendingVisionQuestion = q.length > 0 ? q : @"";
+        NSLog(@"[GlassesSDKWrapper] Vision-вопрос получен: '%@'", self.pendingVisionQuestion);
+        [[TARSHotwordDetector shared] stopListening];
+        if (self.imageBuffer.length > 0) {
+            // Фото уже собрано — отправляем сразу
+            [self _sendPendingVisionRequest];
+        }
+        // Иначе ждём последнего чанка в didReceiveAIChatImageDataChunkAtIndex:
+        return;
+    }
+
     NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
         NSLog(@"[GlassesSDKWrapper] Пустой STT — отмена");
         [self cancelCurrentOperation];
         return;
     }
-    
-    [[TARSHotwordDetector shared] startListeningForCancelWord];
+
+    // Сигнал: запись окончена, запрос уходит на сервер
+    AudioServicesPlaySystemSound(1054);
+
+    // Mic выключаем: AVAudioEngine (PlayAndRecord + setActive:YES) прерывает TTS.
+    // Прерывание голосом недоступно во время ответа; используй жест ← (Backward).
+    [[TARSHotwordDetector shared] stopListening];
 
     switch (self.currentMode) {
         case TARSRequestModeTranslate: {
@@ -643,6 +692,10 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
                                success:^{}
                                   fail:^(NSInteger __unused c){}];
     }
+
+    // Mic должен быть выключен до TTS: конкуренция за AVAudioSession прерывает воспроизведение.
+    // stopListening идемпотентен — безопасно вызывать если mic уже выключен.
+    [[TARSHotwordDetector shared] stopListening];
 
     // TTSService берёт управление; он вызовет ttsServiceDidFinishSpeaking когда закончит.
     // glassesSDKWrapperDidFinishProcessing намеренно НЕ вызываем здесь — только после TTS.

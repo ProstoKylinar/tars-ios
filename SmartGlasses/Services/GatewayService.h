@@ -54,6 +54,12 @@ NS_ASSUME_NONNULL_BEGIN
                    mode:(NSString *)mode
              completion:(void (^)(NSString * _Nullable description, NSError * _Nullable error))completion;
 
+// Анализ изображения с голосовым вопросом (general mode)
+- (void)sendVisionImage:(NSData *)imageJPEG
+                   mode:(NSString *)mode
+               question:(nullable NSString *)question
+             completion:(void(^)(NSString *description, NSError *error))completion;
+
 /// Перевод: распознанный текст → перевод (POST /api/v1/translate)
 /// @param text     Исходный текст от STT очков
 /// @param fromLang Язык оригинала ("auto" — определить автоматически)
