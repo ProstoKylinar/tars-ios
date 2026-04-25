@@ -132,6 +132,13 @@ static NSArray<NSString *> *kCancelKeywords;
     self.isInCancelMode = NO;
     self.isInQueryMode = NO;
 
+    // Деактивируем сессию явно — иначе PlayAndRecord держит A2DP-поток занятым
+    // и AudioServicesPlaySystemSound не может воспроизвестись немедленно через BT.
+    NSError *deactivateError;
+    [[AVAudioSession sharedInstance] setActive:NO
+                                   withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                                         error:&deactivateError];
+
     NSLog(@"[TARSHotword] Остановил прослушивание");
 }
 

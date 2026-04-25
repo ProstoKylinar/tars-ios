@@ -592,26 +592,30 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     }
 
     [self setMode:TARSRequestModeChat];
-    // Сигнал пользователю: hotword услышан, можно говорить
-    AudioServicesPlaySystemSound(1057);
+
+    // Останавливаем движок ДО бипа: пока AVAudioEngine активен, A2DP-поток занят под вход
+    // и AudioServicesPlaySystemSound не может немедленно выйти через BT-динамик очков.
+    // stopListening теперь деактивирует AVAudioSession → A2DP-выход освобождается.
+    [[TARSHotwordDetector shared] stopListening];
+
+    // 60мс — минимальный зазор для смены маршрута A2DP после деактивации сессии
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        AudioServicesPlaySystemSound(1057);
+    });
 
     __weak typeof(self) weakSelf = self;
     dispatch_block_t block = dispatch_block_create(0, ^{
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-
         self.pendingVoiceActivation = nil;
-
-        if (self.isBusy) {
-            NSLog(@"[GlassesSDKWrapper] Отложенная активация отменена: уже busy");
-            return;
-        }
-
-        [self activateVoiceInput];
+        if (self.isBusy) return;
+        [self activateVoiceInput]; // перезапустит AVAudioEngine для записи запроса
     });
 
     self.pendingVoiceActivation = block;
 
+    // 0.9с: ~0.06с бип + ~0.84с пауза чтобы «ТАРС» затих до старта записи
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(),
                    block);
@@ -652,20 +656,21 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         return;
     }
 
-    // Голосовая команда «сделай фото» — запускаем камеру вместо отправки в LLM
+    // Голосовая команда «сделай фото» — запускаем камеру вместо отправки в LLM.
+    // _triggerPhotoViaVoiceCommand сам вызывает stopListening + бип в правильном порядке.
     if ([self _isPhotoVoiceCommand:trimmed]) {
         NSLog(@"[GlassesSDKWrapper] Голосовая фото-команда: '%@'", trimmed);
-        AudioServicesPlaySystemSound(1054); // сигнал: команда принята
         [self _triggerPhotoViaVoiceCommand];
         return;
     }
 
-    // Сигнал: запись окончена, запрос уходит на сервер
-    AudioServicesPlaySystemSound(1054);
-
-    // Mic выключаем: AVAudioEngine (PlayAndRecord + setActive:YES) прерывает TTS.
-    // Прерывание голосом недоступно во время ответа; используй жест ← (Backward).
+    // Сначала глушим движок → сессия деактивируется → A2DP освобождается.
+    // Потом через 60мс бип гарантированно уходит в очки, а не встаёт в очередь.
     [[TARSHotwordDetector shared] stopListening];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        AudioServicesPlaySystemSound(1054);
+    });
 
     switch (self.currentMode) {
         case TARSRequestModeTranslate: {
@@ -790,7 +795,11 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
 /// Обрабатывает голосовую фото-команду — запускает камеру очков в blind-режиме
 - (void)_triggerPhotoViaVoiceCommand {
-    [[TARSHotwordDetector shared] stopListening];
+    [[TARSHotwordDetector shared] stopListening]; // сессия деактивируется → A2DP свободен
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        AudioServicesPlaySystemSound(1054); // теперь бип идёт сразу в очки
+    });
 
     self.pendingVisionMode = @"blind";
     self.pendingVisionQuestion = @""; // blind mode: вопроса нет
