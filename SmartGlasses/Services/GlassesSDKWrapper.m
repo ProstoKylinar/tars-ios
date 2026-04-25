@@ -691,7 +691,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 - (void)ttsServiceDidFinishSpeaking {
     if (!self.isBusy) return; // уже сброшено через cancelCurrentOperation
     self.isBusy = NO;
-    // Возобновляем hotword после окончания ответа
+    // Говорим очкам что речь закончена → они выходят из режима Speaking
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop
+                            finished:^(BOOL __unused s, NSError * __unused e) {}];
     [[TARSHotwordDetector shared] startListening];
 
     if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
@@ -704,6 +706,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 - (void)ttsServiceDidStopSpeaking {
     if (!self.isBusy) return; // уже сброшено через cancelCurrentOperation
     self.isBusy = NO;
+    // TTS прерван (жест назад) — очкам уже послан Stop через cancelCurrentOperation
     [[TARSHotwordDetector shared] startListening];
 
     if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
@@ -725,7 +728,10 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
     if (error || !text) {
         NSLog(@"[GlassesSDKWrapper] Ошибка от сервера: %@", error.localizedDescription);
-        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeNoNet finished:^(BOOL __unused s, NSError * __unused _e){}];
+        // NoNet — визуальная анимация на очках, затем сразу Start чтобы они приняли наш TTS
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeNoNet finished:^(BOOL __unused s, NSError * __unused _e){
+            [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStart finished:^(BOOL __unused s2, NSError * __unused e2) {}];
+        }];
 
         // Голосовой фидбэк: без этого пользователь не понимает что произошло
         NSString *errorPhrase;
@@ -755,6 +761,12 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     // Mic должен быть выключен до TTS: конкуренция за AVAudioSession прерывает воспроизведение.
     // stopListening идемпотентен — безопасно вызывать если mic уже выключен.
     [[TARSHotwordDetector shared] stopListening];
+
+    // Переводим очки из ThinkingStart → Start: без этого у очков срабатывает
+    // встроенный таймер ThinkingStart и они сами проигрывают "конец думания" звук
+    // прямо посреди нашего TTS-ответа.
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStart
+                            finished:^(BOOL __unused s, NSError * __unused e) {}];
 
     // TTSService берёт управление; он вызовет ttsServiceDidFinishSpeaking когда закончит.
     // glassesSDKWrapperDidFinishProcessing намеренно НЕ вызываем здесь — только после TTS.
