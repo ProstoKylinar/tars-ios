@@ -725,16 +725,21 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
     if (error || !text) {
         NSLog(@"[GlassesSDKWrapper] Ошибка от сервера: %@", error.localizedDescription);
-        // Сигнал очкам: нет сети / ошибка
         [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeNoNet finished:^(BOOL __unused s, NSError * __unused _e){}];
-        self.isBusy = NO;
-        [[TARSHotwordDetector shared] startListening];
 
-        if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self.delegate glassesSDKWrapperDidFinishProcessing];
-            });
+        // Голосовой фидбэк: без этого пользователь не понимает что произошло
+        NSString *errorPhrase;
+        if (error.code == NSURLErrorTimedOut) {
+            errorPhrase = @"Сервер не отвечает, попробуйте ещё раз.";
+        } else if (error.code == NSURLErrorNotConnectedToInternet ||
+                   error.code == NSURLErrorNetworkConnectionLost) {
+            errorPhrase = @"Нет соединения с интернетом.";
+        } else {
+            errorPhrase = @"Произошла ошибка, попробуйте ещё раз.";
         }
+        // isBusy остаётся YES — ttsServiceDidFinishSpeaking/DidStopSpeaking сбросит его
+        // и перезапустит hotword после того как фраза озвучится.
+        [[TTSService shared] speakText:errorPhrase];
         return;
     }
 

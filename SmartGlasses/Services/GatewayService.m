@@ -33,8 +33,8 @@ static NSString *const kAuthTokenKey = @"TARSAuthToken";
         _authToken = [[NSUserDefaults standardUserDefaults] stringForKey:kAuthTokenKey];
 
         NSURLSessionConfiguration *config = [NSURLSessionConfiguration defaultSessionConfiguration];
-        config.timeoutIntervalForRequest = 60.0;
-        config.timeoutIntervalForResource = 120.0;
+        config.timeoutIntervalForRequest  = 90.0;   // меньше nginx 120s → получаем чистый таймаут, не 504
+        config.timeoutIntervalForResource = 180.0;  // vision + LLM суммарно могут занять много
         config.waitsForConnectivity = YES;
         _session = [NSURLSession sessionWithConfiguration:config];
 
