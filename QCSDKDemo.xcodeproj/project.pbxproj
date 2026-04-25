@@ -20,6 +20,9 @@
 		BB00000200000014AA000001 /* MainViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000014AA000001 /* MainViewController.m */; };
 		BB00000200000016AA000001 /* SettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000016AA000001 /* SettingsViewController.m */; };
 		BB00000200000018AA000001 /* PhotoGalleryViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000018AA000001 /* PhotoGalleryViewController.m */; };
+		BB00000200000019AA000001 /* TARSStatusDot.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000001BAA000001 /* TARSStatusDot.m */; };
+		BB0000020000001AAA000001 /* TARSCard.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000001DAA000001 /* TARSCard.m */; };
+		BB0000020000001BAA000001 /* OnboardingViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000001FAA000001 /* OnboardingViewController.m */; };
 		AA1313892E2F904500B03938 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA1313792E2F904500B03938 /* Assets.xcassets */; };
 		AA13138B2E2F904500B03938 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA13137C2E2F904500B03938 /* LaunchScreen.storyboard */; };
 		AA14CD5E2EE1965300426673 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA14CD5D2EE1965300426673 /* Foundation.framework */; };
@@ -74,6 +77,13 @@
 		BB00000100000016AA000001 /* SettingsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SettingsViewController.m; sourceTree = "<group>"; };
 		BB00000100000017AA000001 /* PhotoGalleryViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PhotoGalleryViewController.h; sourceTree = "<group>"; };
 		BB00000100000018AA000001 /* PhotoGalleryViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PhotoGalleryViewController.m; sourceTree = "<group>"; };
+		BB00000100000019AA000001 /* TARSDesign.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TARSDesign.h; sourceTree = "<group>"; };
+		BB0000010000001AAA000001 /* TARSStatusDot.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TARSStatusDot.h; sourceTree = "<group>"; };
+		BB0000010000001BAA000001 /* TARSStatusDot.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TARSStatusDot.m; sourceTree = "<group>"; };
+		BB0000010000001CAA000001 /* TARSCard.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TARSCard.h; sourceTree = "<group>"; };
+		BB0000010000001DAA000001 /* TARSCard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TARSCard.m; sourceTree = "<group>"; };
+		BB0000010000001EAA000001 /* OnboardingViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OnboardingViewController.h; sourceTree = "<group>"; };
+		BB0000010000001FAA000001 /* OnboardingViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = OnboardingViewController.m; sourceTree = "<group>"; };
 		AA1313792E2F904500B03938 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA13137A2E2F904500B03938 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA13137B2E2F904500B03938 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -154,8 +164,29 @@
 				BB00000300000002AA000001 /* Models */,
 				BB00000300000003AA000001 /* Services */,
 				BB00000300000004AA000001 /* ViewControllers */,
+				BB00000300000005AA000001 /* Design */,
+				BB00000300000006AA000001 /* Components */,
 			);
 			path = SmartGlasses;
+			sourceTree = "<group>";
+		};
+		BB00000300000005AA000001 /* Design */ = {
+			isa = PBXGroup;
+			children = (
+				BB00000100000019AA000001 /* TARSDesign.h */,
+			);
+			path = Design;
+			sourceTree = "<group>";
+		};
+		BB00000300000006AA000001 /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000001AAA000001 /* TARSStatusDot.h */,
+				BB0000010000001BAA000001 /* TARSStatusDot.m */,
+				BB0000010000001CAA000001 /* TARSCard.h */,
+				BB0000010000001DAA000001 /* TARSCard.m */,
+			);
+			path = Components;
 			sourceTree = "<group>";
 		};
 		BB00000300000002AA000001 /* Models */ = {
@@ -195,6 +226,8 @@
 				BB00000100000016AA000001 /* SettingsViewController.m */,
 				BB00000100000017AA000001 /* PhotoGalleryViewController.h */,
 				BB00000100000018AA000001 /* PhotoGalleryViewController.m */,
+				BB0000010000001EAA000001 /* OnboardingViewController.h */,
+				BB0000010000001FAA000001 /* OnboardingViewController.m */,
 			);
 			path = ViewControllers;
 			sourceTree = "<group>";
@@ -285,6 +318,9 @@
 				BB00000200000014AA000001 /* MainViewController.m in Sources */,
 				BB00000200000016AA000001 /* SettingsViewController.m in Sources */,
 				BB00000200000018AA000001 /* PhotoGalleryViewController.m in Sources */,
+				BB00000200000019AA000001 /* TARSStatusDot.m in Sources */,
+				BB0000020000001AAA000001 /* TARSCard.m in Sources */,
+				BB0000020000001BAA000001 /* OnboardingViewController.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

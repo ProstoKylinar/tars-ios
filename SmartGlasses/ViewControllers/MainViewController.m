@@ -3,38 +3,42 @@
 //  SmartGlasses
 //
 //  Главный экран TARS. Только UI — никакой бизнес-логики.
-//  Вся обработка очков и сервера — в GlassesSDKWrapper.
+//  Дизайн: тёмный минимализм (Palantir / Anduril style).
 //
 
 #import "MainViewController.h"
 #import "SettingsViewController.h"
 #import "PhotoGalleryViewController.h"
-
-/// Названия режимов для отображения в UI
-static NSString *modeTitle(TARSRequestMode mode) {
-    switch (mode) {
-        case TARSRequestModeChat:       return @"Чат";
-        case TARSRequestModeWebSearch:  return @"Поиск";
-        case TARSRequestModeTranslate:  return @"Перевод";
-        case TARSRequestModeVision:     return @"Камера";
-    }
-}
+#import "TARSDesign.h"
+#import "TARSCard.h"
+#import "TARSStatusDot.h"
 
 @interface MainViewController () <TARSBluetoothManagerDelegate, GlassesSDKWrapperDelegate>
 
-// UI
-@property (nonatomic, strong) UILabel *glassesStatusLabel;
-@property (nonatomic, strong) UILabel *deviceNameLabel;
-@property (nonatomic, strong) UILabel *serverStatusLabel;
-@property (nonatomic, strong) UILabel *modeLabel;
-@property (nonatomic, strong) UILabel *batteryLabel;
+// ── Карточка очков ─────────────────────────────────────────────────────────
+@property (nonatomic, strong) TARSCard      *glassesCard;
+@property (nonatomic, strong) TARSStatusDot *glassesDot;
+@property (nonatomic, strong) UILabel       *glassesStatusLabel;
+@property (nonatomic, strong) UILabel       *glassesNameLabel;
+@property (nonatomic, strong) UILabel       *batteryLabel;
+
+// ── Карточка сервера ───────────────────────────────────────────────────────
+@property (nonatomic, strong) TARSCard      *serverCard;
+@property (nonatomic, strong) TARSStatusDot *serverDot;
+@property (nonatomic, strong) UILabel       *serverStatusLabel;
+@property (nonatomic, strong) UILabel       *serverURLLabel;
+@property (nonatomic, strong) UILabel       *modeLabel;
+
+// ── Режим ─────────────────────────────────────────────────────────────────
+@property (nonatomic, strong) NSArray<UIButton *> *modeChips;
+
+// ── Нижние кнопки ──────────────────────────────────────────────────────────
 @property (nonatomic, strong) UIButton *connectButton;
-@property (nonatomic, strong) UIButton *serverButton;
-@property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *galleryButton;
+@property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 
-// Состояние
+// ── Состояние ─────────────────────────────────────────────────────────────
 @property (nonatomic, assign) BOOL isConnecting;
 
 @end
@@ -45,10 +49,8 @@ static NSString *modeTitle(TARSRequestMode mode) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"TARS";
-    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    self.view.backgroundColor = TARS_BG;
 
-    // Берём синглтоны если не инжектированы
     if (!self.bluetoothManager) self.bluetoothManager = [TARSBluetoothManager shared];
     if (!self.gatewayService)   self.gatewayService   = [GatewayService shared];
     if (!self.glassesWrapper)   self.glassesWrapper   = [GlassesSDKWrapper shared];
@@ -56,123 +58,340 @@ static NSString *modeTitle(TARSRequestMode mode) {
     self.bluetoothManager.delegate = self;
     self.glassesWrapper.delegate   = self;
 
-    [self buildUI];
+    [self _configureNavBar];
+    [self _buildUI];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self _refreshGalleryButton];
+}
+
+#pragma mark - Nav bar
+
+- (void)_configureNavBar {
+    self.title = @"TARS";
+
+    if (@available(iOS 15.0, *)) {
+        UINavigationBarAppearance *a = [[UINavigationBarAppearance alloc] init];
+        [a configureWithOpaqueBackground];
+        a.backgroundColor = TARS_BG;
+        a.titleTextAttributes = @{
+            NSForegroundColorAttributeName: TARS_TEXT,
+            NSFontAttributeName: TARS_FONT_TITLE,
+        };
+        // Letter spacing для "TARS"
+        NSMutableAttributedString *titleAttr = [[NSMutableAttributedString alloc]
+            initWithString:@"TARS"
+                attributes:@{
+                    NSKernAttributeName: @2.5,
+                    NSForegroundColorAttributeName: TARS_TEXT,
+                    NSFontAttributeName: TARS_FONT_TITLE,
+                }];
+        a.titleTextAttributes = @{};  // сбрасываем, будем задавать через attributed
+        self.navigationItem.titleView = [self _makeTitleView];
+
+        a.shadowColor = UIColor.clearColor;
+        self.navigationController.navigationBar.standardAppearance   = a;
+        self.navigationController.navigationBar.scrollEdgeAppearance = a;
+        self.navigationController.navigationBar.compactAppearance    = a;
+    }
+
+    self.navigationController.navigationBar.tintColor = TARS_ACCENT;
+}
+
+- (UIView *)_makeTitleView {
+    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc]
+        initWithString:@"TARS"
+            attributes:@{
+                NSKernAttributeName: @2.5,
+                NSForegroundColorAttributeName: TARS_TEXT,
+                NSFontAttributeName: TARS_FONT_TITLE,
+            }];
+    UILabel *lbl = [[UILabel alloc] init];
+    lbl.attributedText = attr;
+    [lbl sizeToFit];
+    return lbl;
 }
 
 #pragma mark - Построение UI
 
-- (void)buildUI {
-    // ── Карточка очков ────────────────────────────────────────────────────────
-    UIView *glassesCard = [self card];
-    [self.view addSubview:glassesCard];
+- (void)_buildUI {
+    [self _buildGlassesCard];
+    [self _buildServerCard];
+    [self _buildModeRow];
+    [self _buildBottomButtons];
+    [self _buildSpinner];
+    [self _activateConstraints];
+}
 
-    UILabel *glassesTitle = [self label:@"Очки" style:UIFontTextStyleHeadline];
-    self.glassesStatusLabel = [self label:@"Не подключены" style:UIFontTextStyleBody];
-    self.glassesStatusLabel.textColor = [UIColor systemRedColor];
-    self.deviceNameLabel = [self label:@"—" style:UIFontTextStyleCaption1];
-    self.deviceNameLabel.textColor = [UIColor secondaryLabelColor];
-    self.batteryLabel = [self label:@"" style:UIFontTextStyleCaption2];
-    self.batteryLabel.textColor = [UIColor secondaryLabelColor];
+// ── Карточка очков ─────────────────────────────────────────────────────────
 
-    [glassesCard addSubview:glassesTitle];
-    [glassesCard addSubview:self.glassesStatusLabel];
-    [glassesCard addSubview:self.deviceNameLabel];
-    [glassesCard addSubview:self.batteryLabel];
+- (void)_buildGlassesCard {
+    _glassesCard = [TARSCard card];
+    [self.view addSubview:_glassesCard];
 
-    // ── Карточка сервера ──────────────────────────────────────────────────────
-    UIView *serverCard = [self card];
-    [self.view addSubview:serverCard];
+    // Заголовок секции
+    UILabel *sectionLabel = [self _sectionLabel:@"УСТРОЙСТВО"];
+    [_glassesCard.contentView addSubview:sectionLabel];
 
-    UILabel *serverTitle = [self label:@"Сервер" style:UIFontTextStyleHeadline];
-    self.serverStatusLabel = [self label:@"Неизвестно" style:UIFontTextStyleBody];
-    self.serverStatusLabel.textColor = [UIColor systemOrangeColor];
-    self.modeLabel = [self label:@"Режим: Чат" style:UIFontTextStyleCaption1];
-    self.modeLabel.textColor = [UIColor secondaryLabelColor];
+    _glassesDot = [TARSStatusDot dotWithSize:8];
+    _glassesDot.translatesAutoresizingMaskIntoConstraints = NO;
+    _glassesDot.dotState = TARSStatusDotStateError;
+    [_glassesCard.contentView addSubview:_glassesDot];
 
-    [serverCard addSubview:serverTitle];
-    [serverCard addSubview:self.serverStatusLabel];
-    [serverCard addSubview:self.modeLabel];
+    _glassesStatusLabel = [self _primaryLabel:@"Не подключены"];
+    _glassesStatusLabel.textColor = TARS_ERR;
+    [_glassesCard.contentView addSubview:_glassesStatusLabel];
 
-    // ── Кнопки ────────────────────────────────────────────────────────────────
-    self.connectButton = [self buttonTitle:@"Подключить очки" action:@selector(connectTapped) filled:YES];
-    self.serverButton  = [self buttonTitle:@"Проверить сервер" action:@selector(serverTapped) filled:NO];
-    self.settingsButton = [self buttonTitle:@"Настройки" action:@selector(settingsTapped) filled:NO];
-    self.galleryButton  = [self buttonTitle:[self galleryButtonTitle] action:@selector(galleryTapped) filled:NO];
+    _glassesNameLabel = [self _secondaryLabel:@"—"];
+    [_glassesCard.contentView addSubview:_glassesNameLabel];
 
-    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    self.spinner.hidesWhenStopped = YES;
+    _batteryLabel = [self _monoLabel:@""];
+    _batteryLabel.textColor = TARS_TEXT_DIM;
+    [_glassesCard.contentView addSubview:_batteryLabel];
 
-    [self.view addSubview:self.connectButton];
-    [self.view addSubview:self.serverButton];
-    [self.view addSubview:self.settingsButton];
-    [self.view addSubview:self.galleryButton];
-    [self.view addSubview:self.spinner];
-
-    // ── Constraints ───────────────────────────────────────────────────────────
-    CGFloat m = 20, bh = 50, ch = 100;
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-
-    for (UIView *v in @[glassesCard, serverCard,
-                        glassesTitle, self.glassesStatusLabel, self.deviceNameLabel, self.batteryLabel,
-                        serverTitle, self.serverStatusLabel, self.modeLabel,
-                        self.connectButton, self.serverButton, self.settingsButton, self.galleryButton]) {
+    for (UIView *v in @[sectionLabel, _glassesStatusLabel, _glassesNameLabel, _batteryLabel]) {
         v.translatesAutoresizingMaskIntoConstraints = NO;
     }
 
+    UIView *cv = _glassesCard.contentView;
+    [NSLayoutConstraint activateConstraints:@[
+        [sectionLabel.topAnchor    constraintEqualToAnchor:cv.topAnchor],
+        [sectionLabel.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor],
+
+        [_glassesDot.centerYAnchor constraintEqualToAnchor:sectionLabel.centerYAnchor],
+        [_glassesDot.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor],
+        [_glassesDot.widthAnchor  constraintEqualToConstant:8],
+        [_glassesDot.heightAnchor constraintEqualToConstant:8],
+
+        [_glassesStatusLabel.topAnchor    constraintEqualToAnchor:sectionLabel.bottomAnchor constant:8],
+        [_glassesStatusLabel.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor],
+
+        [_batteryLabel.centerYAnchor  constraintEqualToAnchor:_glassesStatusLabel.centerYAnchor],
+        [_batteryLabel.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor],
+
+        [_glassesNameLabel.topAnchor    constraintEqualToAnchor:_glassesStatusLabel.bottomAnchor constant:3],
+        [_glassesNameLabel.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor],
+        [_glassesNameLabel.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor],
+    ]];
+}
+
+// ── Карточка сервера ───────────────────────────────────────────────────────
+
+- (void)_buildServerCard {
+    _serverCard = [TARSCard card];
+    [self.view addSubview:_serverCard];
+
+    UILabel *sectionLabel = [self _sectionLabel:@"СЕРВЕР"];
+    [_serverCard.contentView addSubview:sectionLabel];
+
+    _serverDot = [TARSStatusDot dotWithSize:8];
+    _serverDot.translatesAutoresizingMaskIntoConstraints = NO;
+    _serverDot.dotState = TARSStatusDotStateOff;
+    [_serverCard.contentView addSubview:_serverDot];
+
+    _serverStatusLabel = [self _primaryLabel:@"Неизвестно"];
+    _serverStatusLabel.textColor = TARS_TEXT_DIM;
+    [_serverCard.contentView addSubview:_serverStatusLabel];
+
+    _serverURLLabel = [self _monoLabel:@""];
+    [_serverCard.contentView addSubview:_serverURLLabel];
+
+    _modeLabel = [self _secondaryLabel:@"Чат"];
+    [_serverCard.contentView addSubview:_modeLabel];
+
+    for (UIView *v in @[sectionLabel, _serverStatusLabel, _serverURLLabel, _modeLabel]) {
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+    }
+
+    UIView *cv = _serverCard.contentView;
+    [NSLayoutConstraint activateConstraints:@[
+        [sectionLabel.topAnchor    constraintEqualToAnchor:cv.topAnchor],
+        [sectionLabel.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor],
+
+        [_serverDot.centerYAnchor  constraintEqualToAnchor:sectionLabel.centerYAnchor],
+        [_serverDot.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor],
+        [_serverDot.widthAnchor  constraintEqualToConstant:8],
+        [_serverDot.heightAnchor constraintEqualToConstant:8],
+
+        [_serverStatusLabel.topAnchor    constraintEqualToAnchor:sectionLabel.bottomAnchor constant:8],
+        [_serverStatusLabel.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor],
+
+        [_serverURLLabel.centerYAnchor  constraintEqualToAnchor:_serverStatusLabel.centerYAnchor],
+        [_serverURLLabel.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor],
+
+        [_modeLabel.topAnchor    constraintEqualToAnchor:_serverStatusLabel.bottomAnchor constant:3],
+        [_modeLabel.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor],
+        [_modeLabel.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor],
+    ]];
+}
+
+// ── Mode chips ─────────────────────────────────────────────────────────────
+
+- (void)_buildModeRow {
+    NSArray<NSDictionary *> *modes = @[
+        @{@"icon": @"message.fill",       @"title": @"Чат"},
+        @{@"icon": @"camera.viewfinder",  @"title": @"Камера"},
+        @{@"icon": @"globe",              @"title": @"Поиск"},
+        @{@"icon": @"character.book.closed", @"title": @"Перевод"},
+    ];
+
+    NSMutableArray<UIButton *> *chips = [NSMutableArray array];
+    for (NSDictionary *m in modes) {
+        UIButton *chip = [self _modeChip:m[@"title"] icon:m[@"icon"]];
+        chip.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view addSubview:chip];
+        [chips addObject:chip];
+    }
+    self.modeChips = [chips copy];
+    [self _setActiveChip:0]; // по умолчанию Чат
+}
+
+- (UIButton *)_modeChip:(NSString *)title icon:(NSString *)iconName {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.backgroundColor    = TARS_RAISED;
+    b.layer.cornerRadius = TARS_RADIUS_SM;
+    b.layer.borderWidth  = TARS_BORDER_W;
+    b.layer.borderColor  = TARS_BORDER.CGColor;
+    b.tintColor = TARS_TEXT_DIM;
+
+    UIImage *icon = [UIImage systemImageNamed:iconName];
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:13
+                                                                                      weight:UIImageSymbolWeightMedium];
+    [b setImage:[icon imageByApplyingSymbolConfiguration:cfg] forState:UIControlStateNormal];
+
+    UILabel *lbl = [[UILabel alloc] init];
+    lbl.text = title;
+    lbl.font = TARS_FONT_CAPTION;
+    lbl.textColor = TARS_TEXT_DIM;
+    lbl.textAlignment = NSTextAlignmentCenter;
+    lbl.translatesAutoresizingMaskIntoConstraints = NO;
+    [b addSubview:lbl];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [lbl.bottomAnchor  constraintEqualToAnchor:b.bottomAnchor constant:-8],
+        [lbl.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+    ]];
+
+    b.imageView.translatesAutoresizingMaskIntoConstraints = NO;
+    // иконка сверху, текст снизу — позиционируем через layoutSubviews нет нужды, UIButton сам разберётся
+    b.imageEdgeInsets = UIEdgeInsetsMake(-14, 0, 14, 0);
+
+    b.tag = (NSInteger)[@[@"message.fill", @"camera.viewfinder", @"globe", @"character.book.closed"]
+                        indexOfObject:iconName];
+    [b addTarget:self action:@selector(_chipTapped:) forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+- (void)_chipTapped:(UIButton *)sender {
+    [self _setActiveChip:sender.tag];
+}
+
+- (void)_setActiveChip:(NSInteger)index {
+    [self.modeChips enumerateObjectsUsingBlock:^(UIButton *chip, NSUInteger i, BOOL *stop) {
+        BOOL active = ((NSInteger)i == index);
+        chip.backgroundColor   = active ? TARS_ACCENT_DIM : TARS_RAISED;
+        chip.layer.borderColor = active ? TARS_ACCENT_MID.CGColor : TARS_BORDER.CGColor;
+        chip.tintColor  = active ? TARS_ACCENT : TARS_TEXT_DIM;
+        // текстовый лейбл внутри чипа
+        for (UIView *sub in chip.subviews) {
+            if ([sub isKindOfClass:[UILabel class]]) {
+                ((UILabel *)sub).textColor = active ? TARS_ACCENT : TARS_TEXT_DIM;
+            }
+        }
+    }];
+}
+
+// ── Нижние кнопки ──────────────────────────────────────────────────────────
+
+- (void)_buildBottomButtons {
+    _connectButton  = [self _outlineButton:@"Подключить"   icon:@"antenna.radiowaves.left.and.right" action:@selector(connectTapped)];
+    _settingsButton = [self _outlineButton:@"Настройки"    icon:@"gearshape"                         action:@selector(settingsTapped)];
+    _galleryButton  = [self _outlineButton:@"Фото с очков" icon:@"photo.on.rectangle.angled"         action:@selector(galleryTapped)];
+
+    [self.view addSubview:_connectButton];
+    [self.view addSubview:_settingsButton];
+    [self.view addSubview:_galleryButton];
+}
+
+- (void)_buildSpinner {
+    _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _spinner.translatesAutoresizingMaskIntoConstraints = NO;
+    _spinner.hidesWhenStopped = YES;
+    _spinner.color = TARS_ACCENT;
+    [self.view addSubview:_spinner];
+}
+
+- (void)_activateConstraints {
+    CGFloat m  = TARS_MARGIN;
+    CGFloat g  = TARS_GAP;
+    CGFloat bh = 50.f;
+    CGFloat ch = 90.f;
+    CGFloat chipH = 68.f;
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+
+    for (UIView *v in @[_connectButton, _settingsButton, _galleryButton]) {
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+    }
+
+    NSArray<UIButton *> *chips = self.modeChips;
+    CGFloat chipW = (self.view.bounds.size.width - m * 2 - g * 3) / 4.f;
+
     [NSLayoutConstraint activateConstraints:@[
         // Карточка очков
-        [glassesCard.topAnchor constraintEqualToAnchor:safe.topAnchor constant:m],
-        [glassesCard.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
-        [glassesCard.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
-        [glassesCard.heightAnchor constraintEqualToConstant:ch],
-
-        [glassesTitle.topAnchor constraintEqualToAnchor:glassesCard.topAnchor constant:12],
-        [glassesTitle.leadingAnchor constraintEqualToAnchor:glassesCard.leadingAnchor constant:16],
-        [self.glassesStatusLabel.topAnchor constraintEqualToAnchor:glassesTitle.bottomAnchor constant:6],
-        [self.glassesStatusLabel.leadingAnchor constraintEqualToAnchor:glassesCard.leadingAnchor constant:16],
-        [self.deviceNameLabel.topAnchor constraintEqualToAnchor:self.glassesStatusLabel.bottomAnchor constant:2],
-        [self.deviceNameLabel.leadingAnchor constraintEqualToAnchor:glassesCard.leadingAnchor constant:16],
-        [self.batteryLabel.centerYAnchor constraintEqualToAnchor:glassesTitle.centerYAnchor],
-        [self.batteryLabel.trailingAnchor constraintEqualToAnchor:glassesCard.trailingAnchor constant:-16],
+        [_glassesCard.topAnchor    constraintEqualToAnchor:safe.topAnchor constant:m],
+        [_glassesCard.leadingAnchor  constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [_glassesCard.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [_glassesCard.heightAnchor constraintEqualToConstant:ch],
 
         // Карточка сервера
-        [serverCard.topAnchor constraintEqualToAnchor:glassesCard.bottomAnchor constant:12],
-        [serverCard.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
-        [serverCard.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
-        [serverCard.heightAnchor constraintEqualToConstant:ch],
+        [_serverCard.topAnchor    constraintEqualToAnchor:_glassesCard.bottomAnchor constant:g],
+        [_serverCard.leadingAnchor  constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [_serverCard.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [_serverCard.heightAnchor constraintEqualToConstant:ch],
 
-        [serverTitle.topAnchor constraintEqualToAnchor:serverCard.topAnchor constant:12],
-        [serverTitle.leadingAnchor constraintEqualToAnchor:serverCard.leadingAnchor constant:16],
-        [self.serverStatusLabel.topAnchor constraintEqualToAnchor:serverTitle.bottomAnchor constant:6],
-        [self.serverStatusLabel.leadingAnchor constraintEqualToAnchor:serverCard.leadingAnchor constant:16],
-        [self.modeLabel.topAnchor constraintEqualToAnchor:self.serverStatusLabel.bottomAnchor constant:2],
-        [self.modeLabel.leadingAnchor constraintEqualToAnchor:serverCard.leadingAnchor constant:16],
+        // Чипы режимов
+        [chips[0].topAnchor    constraintEqualToAnchor:_serverCard.bottomAnchor constant:g],
+        [chips[0].leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [chips[0].widthAnchor  constraintEqualToConstant:chipW],
+        [chips[0].heightAnchor constraintEqualToConstant:chipH],
+
+        [chips[1].topAnchor    constraintEqualToAnchor:chips[0].topAnchor],
+        [chips[1].leadingAnchor constraintEqualToAnchor:chips[0].trailingAnchor constant:g],
+        [chips[1].widthAnchor  constraintEqualToConstant:chipW],
+        [chips[1].heightAnchor constraintEqualToConstant:chipH],
+
+        [chips[2].topAnchor    constraintEqualToAnchor:chips[0].topAnchor],
+        [chips[2].leadingAnchor constraintEqualToAnchor:chips[1].trailingAnchor constant:g],
+        [chips[2].widthAnchor  constraintEqualToConstant:chipW],
+        [chips[2].heightAnchor constraintEqualToConstant:chipH],
+
+        [chips[3].topAnchor    constraintEqualToAnchor:chips[0].topAnchor],
+        [chips[3].leadingAnchor constraintEqualToAnchor:chips[2].trailingAnchor constant:g],
+        [chips[3].widthAnchor  constraintEqualToConstant:chipW],
+        [chips[3].heightAnchor constraintEqualToConstant:chipH],
 
         // Спиннер
-        [self.spinner.topAnchor constraintEqualToAnchor:serverCard.bottomAnchor constant:16],
-        [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_spinner.topAnchor    constraintEqualToAnchor:chips[0].bottomAnchor constant:g],
+        [_spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
 
-        // Кнопки
-        [self.connectButton.topAnchor constraintEqualToAnchor:self.spinner.bottomAnchor constant:16],
-        [self.connectButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
-        [self.connectButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
-        [self.connectButton.heightAnchor constraintEqualToConstant:bh],
+        // Кнопка галереи
+        [_galleryButton.topAnchor    constraintEqualToAnchor:_spinner.bottomAnchor constant:g],
+        [_galleryButton.leadingAnchor  constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [_galleryButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [_galleryButton.heightAnchor constraintEqualToConstant:bh],
 
-        [self.serverButton.topAnchor constraintEqualToAnchor:self.connectButton.bottomAnchor constant:12],
-        [self.serverButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
-        [self.serverButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
-        [self.serverButton.heightAnchor constraintEqualToConstant:bh],
+        // Кнопки Connect + Settings в ряд
+        [_connectButton.topAnchor    constraintEqualToAnchor:_galleryButton.bottomAnchor constant:g],
+        [_connectButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [_connectButton.widthAnchor  constraintEqualToAnchor:self.view.widthAnchor multiplier:0.5 constant:-(m + g/2)],
+        [_connectButton.heightAnchor constraintEqualToConstant:bh],
 
-        [self.settingsButton.topAnchor constraintEqualToAnchor:self.serverButton.bottomAnchor constant:12],
-        [self.settingsButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
-        [self.settingsButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
-        [self.settingsButton.heightAnchor constraintEqualToConstant:bh],
-
-        [self.galleryButton.topAnchor constraintEqualToAnchor:self.settingsButton.bottomAnchor constant:12],
-        [self.galleryButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:m],
-        [self.galleryButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
-        [self.galleryButton.heightAnchor constraintEqualToConstant:bh],
+        [_settingsButton.topAnchor    constraintEqualToAnchor:_connectButton.topAnchor],
+        [_settingsButton.leadingAnchor constraintEqualToAnchor:_connectButton.trailingAnchor constant:g],
+        [_settingsButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+        [_settingsButton.heightAnchor constraintEqualToConstant:bh],
     ]];
 }
 
@@ -186,7 +405,7 @@ static NSString *modeTitle(TARSRequestMode mode) {
         [self.bluetoothManager stopScanning];
     } else {
         if (!self.bluetoothManager.isBluetoothAvailable) {
-            [self alert:@"Bluetooth недоступен" msg:@"Включите Bluetooth в настройках."];
+            [self _alert:@"Bluetooth недоступен" msg:@"Включите Bluetooth в настройках."];
             return;
         }
         [self.bluetoothManager startScanning];
@@ -194,10 +413,9 @@ static NSString *modeTitle(TARSRequestMode mode) {
 }
 
 - (void)serverTapped {
-    self.serverButton.enabled = NO;
+    self.serverDot.dotState = TARSStatusDotStateBusy;
     [self.spinner startAnimating];
     [self.gatewayService getStatusWithCompletion:^(BOOL ok, NSString *version) {
-        self.serverButton.enabled = YES;
         [self updateServerLabel:ok version:version];
     }];
 }
@@ -216,72 +434,52 @@ static NSString *modeTitle(TARSRequestMode mode) {
     [self presentViewController:nav animated:YES completion:nil];
 }
 
-/// Возвращает заголовок кнопки галереи с количеством сохранённых фото.
-/// Вызывать только из фонового потока — выполняет I/O.
-- (NSString *)galleryButtonTitle {
-    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *photosDir = [docs stringByAppendingPathComponent:@"TARSPhotos"];
-    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:photosDir error:nil];
-    NSUInteger count = [[files filteredArrayUsingPredicate:
-        [NSPredicate predicateWithFormat:@"self ENDSWITH[c] '.jpg'"]] count];
-    return count > 0
-        ? [NSString stringWithFormat:@"Фото с очков (%lu)", (unsigned long)count]
-        : @"Фото с очков";
-}
-
-/// Обновляет заголовок кнопки галереи: I/O в фоне, UI-обновление на main
-- (void)refreshGalleryButtonTitle {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSString *title = [self galleryButtonTitle];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (@available(iOS 15.0, *)) {
-                UIButtonConfiguration *cfg = self.galleryButton.configuration;
-                cfg.title = title;
-                self.galleryButton.configuration = cfg;
-            } else {
-                [self.galleryButton setTitle:title forState:UIControlStateNormal];
-            }
-        });
-    });
-}
-
 #pragma mark - TARSBluetoothManagerDelegate
 
 - (void)bluetoothManagerDidUpdateAvailability:(BOOL)isAvailable {
-    if (!isAvailable) [self alert:@"Bluetooth выключен" msg:@"Включите Bluetooth."];
+    if (!isAvailable) [self _alert:@"Bluetooth выключен" msg:@"Включите Bluetooth."];
 }
 
 - (void)bluetoothManagerDidChangeConnectionState:(BluetoothConnectionState)state {
     dispatch_async(dispatch_get_main_queue(), ^{
         switch (state) {
             case BluetoothConnectionStateDisconnected:
-                self.glassesStatusLabel.text  = @"Не подключены";
-                self.glassesStatusLabel.textColor = [UIColor systemRedColor];
-                self.deviceNameLabel.text = @"—";
-                [self.connectButton setTitle:@"Подключить очки" forState:UIControlStateNormal];
+                self.glassesDot.dotState = TARSStatusDotStateError;
+                self.glassesStatusLabel.text = @"Не подключены";
+                self.glassesStatusLabel.textColor = TARS_ERR;
+                self.glassesNameLabel.text = @"—";
+                self.batteryLabel.text = @"";
+                [self.connectButton setTitle:@"Подключить" forState:UIControlStateNormal];
                 [self.spinner stopAnimating];
                 self.isConnecting = NO;
+                [self.glassesCard setGlowColor:nil animated:YES];
                 break;
             case BluetoothConnectionStateScanning:
+                self.glassesDot.dotState = TARSStatusDotStateBusy;
                 self.glassesStatusLabel.text = @"Поиск...";
-                self.glassesStatusLabel.textColor = [UIColor systemOrangeColor];
+                self.glassesStatusLabel.textColor = TARS_WARN;
                 [self.connectButton setTitle:@"Остановить" forState:UIControlStateNormal];
                 [self.spinner startAnimating];
                 self.isConnecting = YES;
                 break;
             case BluetoothConnectionStateConnecting:
+                self.glassesDot.dotState = TARSStatusDotStateBusy;
                 self.glassesStatusLabel.text = @"Подключение...";
+                self.glassesStatusLabel.textColor = TARS_WARN;
                 [self.spinner startAnimating];
                 break;
             case BluetoothConnectionStateConnected:
+                self.glassesDot.dotState = TARSStatusDotStateConnected;
                 self.glassesStatusLabel.text = @"Подключены";
-                self.glassesStatusLabel.textColor = [UIColor systemGreenColor];
-                self.deviceNameLabel.text = self.bluetoothManager.connectedDeviceName ?: @"TARS Glasses";
+                self.glassesStatusLabel.textColor = TARS_OK;
+                self.glassesNameLabel.text = self.bluetoothManager.connectedDeviceName ?: @"TARS Glasses";
                 [self.connectButton setTitle:@"Отключить" forState:UIControlStateNormal];
                 [self.spinner stopAnimating];
                 self.isConnecting = NO;
+                [self.glassesCard setGlowColor:TARS_OK animated:YES];
                 break;
             case BluetoothConnectionStateDisconnecting:
+                self.glassesDot.dotState = TARSStatusDotStateBusy;
                 self.glassesStatusLabel.text = @"Отключение...";
                 break;
         }
@@ -294,11 +492,11 @@ static NSString *modeTitle(TARSRequestMode mode) {
 
 - (void)bluetoothManagerDidDisconnectWithError:(nullable NSError *)error {
     [self.glassesWrapper teardownSDK];
-    if (error) [self alert:@"Соединение прервано" msg:error.localizedDescription];
+    if (error) [self _alert:@"Соединение прервано" msg:error.localizedDescription];
 }
 
 - (void)bluetoothManagerDidFailWithError:(NSError *)error {
-    [self alert:@"Ошибка подключения" msg:error.localizedDescription];
+    [self _alert:@"Ошибка подключения" msg:error.localizedDescription];
 }
 
 - (void)bluetoothManagerDidDiscoverPeripherals:(NSArray<CBPeripheral *> *)peripherals {
@@ -310,103 +508,176 @@ static NSString *modeTitle(TARSRequestMode mode) {
 #pragma mark - GlassesSDKWrapperDelegate
 
 - (void)glassesSDKWrapperDidActivate {
-    [self serverTapped];   // автоматически проверяем сервер при подключении
+    [self serverTapped];
 }
 
 - (void)glassesSDKWrapperDidDeactivate {
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.modeLabel.text = @"Режим: —";
+        self.modeLabel.text = @"—";
+        self.serverDot.dotState = TARSStatusDotStateOff;
     });
 }
 
 - (void)glassesSDKWrapperDidChangeMode:(TARSRequestMode)mode {
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.modeLabel.text = [NSString stringWithFormat:@"Режим: %@", modeTitle(mode)];
+        NSString *title = @"Чат";
+        NSInteger chipIdx = 0;
+        switch (mode) {
+            case TARSRequestModeWebSearch: title = @"Поиск";   chipIdx = 2; break;
+            case TARSRequestModeTranslate: title = @"Перевод"; chipIdx = 3; break;
+            case TARSRequestModeVision:    title = @"Камера";  chipIdx = 1; break;
+            default: break;
+        }
+        self.modeLabel.text = title;
+        [self _setActiveChip:chipIdx];
     });
 }
 
 - (void)glassesSDKWrapperDidStartProcessing {
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self.spinner startAnimating];
+        self.serverDot.dotState = TARSStatusDotStateBusy;
         self.serverStatusLabel.text = @"Обрабатывает...";
-        self.serverStatusLabel.textColor = [UIColor systemBlueColor];
+        self.serverStatusLabel.textColor = TARS_ACCENT;
+        [self.spinner startAnimating];
+        [self.serverCard setGlowColor:TARS_ACCENT animated:YES];
     });
 }
 
 - (void)glassesSDKWrapperDidFinishProcessing {
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self.spinner stopAnimating];
+        self.serverDot.dotState = TARSStatusDotStateConnected;
         self.serverStatusLabel.text = @"Готов";
-        self.serverStatusLabel.textColor = [UIColor systemGreenColor];
+        self.serverStatusLabel.textColor = TARS_OK;
+        [self.spinner stopAnimating];
+        [self.serverCard setGlowColor:nil animated:YES];
     });
 }
 
 - (void)glassesSDKWrapperDidSavePhoto {
-    // Фото успешно записано на диск — обновляем счётчик на кнопке
-    [self refreshGalleryButtonTitle];
+    [self _refreshGalleryButton];
 }
 
 - (void)glassesSDKWrapperDidUpdateBatteryLevel:(NSInteger)level isCharging:(BOOL)isCharging {
     dispatch_async(dispatch_get_main_queue(), ^{
         self.batteryLabel.text = isCharging
-            ? [NSString stringWithFormat:@"🔋 %ld%% ⚡", (long)level]
-            : [NSString stringWithFormat:@"🔋 %ld%%", (long)level];
+            ? [NSString stringWithFormat:@"%ld%% ⚡", (long)level]
+            : [NSString stringWithFormat:@"%ld%%", (long)level];
+        self.batteryLabel.textColor = level < 20 ? TARS_ERR : TARS_TEXT_DIM;
     });
 }
 
 - (void)glassesSDKWrapperDidReceiveLowBatteryWarning:(NSInteger)level {
-    [self alert:@"Низкий заряд" msg:[NSString stringWithFormat:@"Заряд очков: %ld%%", (long)level]];
+    [self _alert:@"Низкий заряд" msg:[NSString stringWithFormat:@"Заряд очков: %ld%%", (long)level]];
 }
 
 - (void)glassesSDKWrapperDidFailWithError:(NSError *)error {
-    [self alert:@"Ошибка очков" msg:error.localizedDescription];
+    [self _alert:@"Ошибка очков" msg:error.localizedDescription];
 }
 
-#pragma mark - Вспомогательные методы
+#pragma mark - Вспомогательные UI-методы
 
 - (void)updateServerLabel:(BOOL)ok version:(nullable NSString *)version {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self.spinner stopAnimating];
-        self.serverStatusLabel.text = ok ? @"Доступен" : @"Недоступен";
-        self.serverStatusLabel.textColor = ok ? [UIColor systemGreenColor] : [UIColor systemRedColor];
+        if (ok) {
+            self.serverDot.dotState = TARSStatusDotStateConnected;
+            self.serverStatusLabel.text = @"Доступен";
+            self.serverStatusLabel.textColor = TARS_OK;
+            self.serverURLLabel.text = version ?: @"";
+            [self.serverCard setGlowColor:nil animated:YES];
+        } else {
+            self.serverDot.dotState = TARSStatusDotStateError;
+            self.serverStatusLabel.text = @"Недоступен";
+            self.serverStatusLabel.textColor = TARS_ERR;
+            self.serverURLLabel.text = @"";
+        }
     });
 }
 
-- (UIView *)card {
-    UIView *v = [[UIView alloc] init];
-    v.translatesAutoresizingMaskIntoConstraints = NO;
-    v.backgroundColor = [UIColor secondarySystemBackgroundColor];
-    v.layer.cornerRadius = 12;
-    return v;
+- (void)_refreshGalleryButton {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *dir = [docs stringByAppendingPathComponent:@"TARSPhotos"];
+        NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
+        NSUInteger count = [[files filteredArrayUsingPredicate:
+            [NSPredicate predicateWithFormat:@"self ENDSWITH[c] '.jpg'"]] count];
+        NSString *title = count > 0
+            ? [NSString stringWithFormat:@"Фото с очков  %lu", (unsigned long)count]
+            : @"Фото с очков";
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self _updateButtonTitle:title button:self.galleryButton];
+        });
+    });
 }
 
-- (UILabel *)label:(NSString *)text style:(UIFontTextStyle)style {
+- (void)_updateButtonTitle:(NSString *)title button:(UIButton *)button {
+    if (@available(iOS 15.0, *)) {
+        UIButtonConfiguration *cfg = button.configuration;
+        if (cfg) { cfg.title = title; button.configuration = cfg; return; }
+    }
+    [button setTitle:title forState:UIControlStateNormal];
+}
+
+#pragma mark - Фабрики UI-компонентов
+
+- (UILabel *)_sectionLabel:(NSString *)text {
     UILabel *l = [[UILabel alloc] init];
-    l.text = text;
-    l.font = [UIFont preferredFontForTextStyle:style];
-    l.adjustsFontForContentSizeCategory = YES;
-    l.numberOfLines = 1;
+    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc]
+        initWithString:text
+            attributes:@{
+                NSKernAttributeName: @1.5,
+                NSFontAttributeName: TARS_FONT_LABEL,
+                NSForegroundColorAttributeName: TARS_TEXT_MUTED,
+            }];
+    l.attributedText = attr;
     return l;
 }
 
-- (UIButton *)buttonTitle:(NSString *)title action:(SEL)action filled:(BOOL)filled {
-    UIButton *b;
-    if (@available(iOS 15.0, *)) {
-        UIButtonConfiguration *cfg = filled
-            ? [UIButtonConfiguration filledButtonConfiguration]
-            : [UIButtonConfiguration borderedButtonConfiguration];
-        cfg.title = title;
-        b = [UIButton buttonWithConfiguration:cfg primaryAction:nil];
-    } else {
-        b = [UIButton buttonWithType:UIButtonTypeSystem];
-        [b setTitle:title forState:UIControlStateNormal];
-    }
-    b.translatesAutoresizingMaskIntoConstraints = NO;
+- (UILabel *)_primaryLabel:(NSString *)text {
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = TARS_FONT_HEADLINE;
+    l.textColor = TARS_TEXT;
+    return l;
+}
+
+- (UILabel *)_secondaryLabel:(NSString *)text {
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = TARS_FONT_MONO_SM;
+    l.textColor = TARS_TEXT_DIM;
+    return l;
+}
+
+- (UILabel *)_monoLabel:(NSString *)text {
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = TARS_FONT_MONO;
+    l.textColor = TARS_TEXT_DIM;
+    return l;
+}
+
+- (UIButton *)_outlineButton:(NSString *)title icon:(NSString *)iconName action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.backgroundColor    = TARS_RAISED;
+    b.layer.cornerRadius = TARS_RADIUS;
+    b.layer.borderWidth  = TARS_BORDER_W;
+    b.layer.borderColor  = TARS_BORDER.CGColor;
+    b.tintColor = TARS_TEXT_DIM;
+
+    UIImage *icon = [UIImage systemImageNamed:iconName];
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14
+                                                                                      weight:UIImageSymbolWeightRegular];
+    [b setImage:[icon imageByApplyingSymbolConfiguration:cfg] forState:UIControlStateNormal];
+    [b setTitle:[NSString stringWithFormat:@"  %@", title] forState:UIControlStateNormal];
+    b.titleLabel.font = TARS_FONT_CAPTION;
+
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
 
-- (void)alert:(NSString *)title msg:(NSString *)msg {
+- (void)_alert:(NSString *)title msg:(NSString *)msg {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIAlertController *a = [UIAlertController alertControllerWithTitle:title
                                                                    message:msg
