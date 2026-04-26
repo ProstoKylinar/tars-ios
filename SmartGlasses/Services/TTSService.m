@@ -55,11 +55,14 @@
         [self.synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
     }
 
-    // Сигнал очкам: начинаем говорить (отображается на дисплее очков)
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStart finished:^(BOOL __unused s, NSError * __unused _e){}];
+    // Останавливаем встроенный таймер "AI думает" чтобы очки не сыграли свой
+    // звук "конец думания" посреди нашего TTS через A2DP. ThinkingStop беззвучен.
+    // QGAISpeakModeStart НЕ используем — он включает встроенный AI-голос очков
+    // и проигрывает свой звуковой эффект, который накладывается на наше TTS.
+    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStop finished:^(BOOL __unused s, NSError * __unused _e){}];
 
     AVSpeechUtterance *utterance = [[AVSpeechUtterance alloc] initWithString:text];
-    utterance.voice = [AVSpeechSynthesisVoice voiceWithLanguage:self.language];
+    utterance.voice = [self _bestVoiceForLanguage:self.language];
     utterance.rate = self.rate;
     utterance.pitchMultiplier = 1.0f;
     utterance.postUtteranceDelay = 0.1f;
@@ -74,8 +77,7 @@
     if (self.synthesizer.isSpeaking) {
         [self.synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
     }
-    // Сигнал очкам: стоп
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:^(BOOL __unused s, NSError * __unused _e){}];
+    // QGAISpeakModeStop не вызываем — мы и не входили в режим Start.
     self.isSpeaking = NO;
 }
 
@@ -91,15 +93,36 @@
     AudioServicesPlaySystemSound(1057);
 }
 
+#pragma mark - Выбор голоса
+
+/// Возвращает лучший голос для языка: Premium > Enhanced > Default.
+/// Apple предоставляет улучшенные голоса (загружаются в Settings → Accessibility → Spoken Content).
+- (AVSpeechSynthesisVoice *)_bestVoiceForLanguage:(NSString *)lang {
+    NSArray<AVSpeechSynthesisVoice *> *voices = [AVSpeechSynthesisVoice speechVoices];
+    AVSpeechSynthesisVoice *premium  = nil;
+    AVSpeechSynthesisVoice *enhanced = nil;
+    AVSpeechSynthesisVoice *defaultVoice = nil;
+
+    for (AVSpeechSynthesisVoice *v in voices) {
+        if (![v.language hasPrefix:[lang substringToIndex:MIN(2, lang.length)]]) continue;
+        if (@available(iOS 16.0, *)) {
+            if (v.quality == AVSpeechSynthesisVoiceQualityPremium && !premium)   premium  = v;
+        }
+        if (v.quality == AVSpeechSynthesisVoiceQualityEnhanced && !enhanced) enhanced = v;
+        if (v.quality == AVSpeechSynthesisVoiceQualityDefault  && !defaultVoice) defaultVoice = v;
+    }
+    AVSpeechSynthesisVoice *best = premium ?: (enhanced ?: defaultVoice);
+    if (!best) best = [AVSpeechSynthesisVoice voiceWithLanguage:lang];
+    return best;
+}
+
 #pragma mark - AVSpeechSynthesizerDelegate
 
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer
   didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
     self.isSpeaking = NO;
 
-    // Сигнал очкам: завершили речь
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:^(BOOL __unused s, NSError * __unused _e){}];
-
+    // QGAISpeakModeStop не вызываем — мы не входили в режим Start.
     NSLog(@"[TTSService] Воспроизведение завершено");
 
     if (self.delegate && [self.delegate respondsToSelector:@selector(ttsServiceDidFinishSpeaking)]) {

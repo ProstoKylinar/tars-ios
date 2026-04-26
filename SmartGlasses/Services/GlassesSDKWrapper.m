@@ -752,9 +752,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 - (void)ttsServiceDidFinishSpeaking {
     if (!self.isBusy) return; // уже сброшено через cancelCurrentOperation
     self.isBusy = NO;
-    // Говорим очкам что речь закончена → они выходят из режима Speaking
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop
-                            finished:^(BOOL __unused s, NSError * __unused e) {}];
+    // QGAISpeakModeStop не нужен — мы и не входили в режим Start.
     [[TARSHotwordDetector shared] startListening];
 
     if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
@@ -789,10 +787,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
     if (error || !text) {
         NSLog(@"[GlassesSDKWrapper] Ошибка от сервера: %@", error.localizedDescription);
-        // NoNet — визуальная анимация на очках, затем сразу Start чтобы они приняли наш TTS
-        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeNoNet finished:^(BOOL __unused s, NSError * __unused _e){
-            [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStart finished:^(BOOL __unused s2, NSError * __unused e2) {}];
-        }];
+        // NoNet — визуальная анимация на очках. Дальше TTSService вызовет ThinkingStop
+        // чтобы выйти из этого режима без звука перед нашим TTS через A2DP.
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeNoNet finished:^(BOOL __unused s, NSError * __unused _e){}];
 
         // Голосовой фидбэк: без этого пользователь не понимает что произошло
         NSString *errorPhrase;
@@ -823,14 +820,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     // stopListening идемпотентен — безопасно вызывать если mic уже выключен.
     [[TARSHotwordDetector shared] stopListening];
 
-    // Переводим очки из ThinkingStart → Start: без этого у очков срабатывает
-    // встроенный таймер ThinkingStart и они сами проигрывают "конец думания" звук
-    // прямо посреди нашего TTS-ответа.
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStart
-                            finished:^(BOOL __unused s, NSError * __unused e) {}];
-
-    // TTSService берёт управление; он вызовет ttsServiceDidFinishSpeaking когда закончит.
-    // glassesSDKWrapperDidFinishProcessing намеренно НЕ вызываем здесь — только после TTS.
+    // TTSService сам вызовет QGAISpeakModeThinkingStop перед speakUtterance,
+    // чтобы остановить таймер "думаю" на очках без звука.
+    // glassesSDKWrapperDidFinishProcessing вызывается только после завершения TTS.
     [[TTSService shared] speakText:text];
 }
 
