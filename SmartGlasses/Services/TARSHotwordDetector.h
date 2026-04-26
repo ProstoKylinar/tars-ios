@@ -66,6 +66,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)appDidEnterBackground;
 - (void)appWillEnterForeground;
 - (void)restartListeningAfterSpeech;
+
+/// Бип "можно говорить" — высокий короткий тон.
+/// Играет через тот же engine что и mic (AVAudioPlayerNode → mainMixer → output),
+/// поэтому ГАРАНТИРОВАННО идёт в A2DP-очки если они подключены, а не в спикер iPhone.
+/// Работает в background.
+- (void)playReadyTone;
+
+/// Бип "запрос отправлен" — низкий короткий тон.
+- (void)playSubmittedTone;
+
 @end
 
 NS_ASSUME_NONNULL_END

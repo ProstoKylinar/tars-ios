@@ -1,4 +1,5 @@
 #import "TTSService.h"
+#import "TARSHotwordDetector.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 
@@ -73,12 +74,17 @@
     [self.synthesizer continueSpeaking];
 }
 
+// Бипы играем через AVAudioPlayerNode внутри engine TARSHotwordDetector.
+// Это гарантирует что звук идёт ТЕМ ЖЕ маршрутом что и TTS — через A2DP в очки,
+// а не через iPhone-спикер (как у AudioServicesPlaySystemSound).
+// Также работает в background, в отличие от попыток создать отдельный player.
+
 - (void)playReadyBeep {
-    AudioServicesPlaySystemSound(1057);
+    [[TARSHotwordDetector shared] playReadyTone];
 }
 
 - (void)playSubmittedBeep {
-    AudioServicesPlaySystemSound(1054);
+    [[TARSHotwordDetector shared] playSubmittedTone];
 }
 
 - (void)playBeep {

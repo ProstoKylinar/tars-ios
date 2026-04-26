@@ -41,6 +41,12 @@ static NSArray<NSString *> *kCancelKeywords;
 @property (nonatomic, strong, nullable) AVAudioFormat *tapFormat;
 @property (nonatomic, assign) BOOL restartPending;
 
+// ── Тоны (играют через engine → A2DP-очки, не через AudioServicesSystemSound) ──
+@property (nonatomic, strong, nullable) AVAudioPlayerNode *tonePlayerNode;
+@property (nonatomic, strong, nullable) AVAudioPCMBuffer  *readyToneBuffer;
+@property (nonatomic, strong, nullable) AVAudioPCMBuffer  *submittedToneBuffer;
+@property (nonatomic, strong, nullable) AVAudioFormat     *toneFormat;
+
 @end
 
 @implementation TARSHotwordDetector
@@ -152,6 +158,31 @@ static NSArray<NSString *> *kCancelKeywords;
 
 - (void)teardownAudioSession {
     [self stopListening];
+
+    // Очистка тон-генератора
+    if (self.tonePlayerNode) {
+        if (self.tonePlayerNode.isPlaying) [self.tonePlayerNode stop];
+        if (self.audioEngine) [self.audioEngine detachNode:self.tonePlayerNode];
+        self.tonePlayerNode = nil;
+    }
+    self.readyToneBuffer = nil;
+    self.submittedToneBuffer = nil;
+    self.toneFormat = nil;
+
+    // Полное разрушение engine + сессии
+    if (self.audioEngine) {
+        if (self.tapInstalled) {
+            [self.audioEngine.inputNode removeTapOnBus:0];
+            self.tapInstalled = NO;
+        }
+        if (self.audioEngine.isRunning) {
+            [self.audioEngine stop];
+        }
+        self.audioEngine = nil;
+    }
+    self.isEngineRunning = NO;
+    self.tapFormat = nil;
+
     NSError *err = nil;
     [[AVAudioSession sharedInstance] setActive:NO
                                    withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
@@ -229,8 +260,103 @@ static NSArray<NSString *> *kCancelKeywords;
         }
     }
 
+    [self _attachToneGenerator];
+
     self.isEngineRunning = YES;
     return YES;
+}
+
+#pragma mark - Тоны через engine (играют в A2DP-очки)
+
+/// Подключает AVAudioPlayerNode к работающему engine для воспроизведения тонов.
+/// Идемпотентно: если уже подключён к этому engine — выходит.
+/// Тоны идут через mainMixer → outputNode → A2DP роут (тот же путь что TTS),
+/// поэтому всегда слышны в очках, а не в наушном динамике iPhone.
+- (void)_attachToneGenerator {
+    if (!self.audioEngine || !self.audioEngine.isRunning) return;
+    if (self.tonePlayerNode && self.tonePlayerNode.engine == self.audioEngine) return;
+
+    AVAudioMixerNode *mixer = self.audioEngine.mainMixerNode;
+    if (!mixer) {
+        NSLog(@"[TARSHotword] mainMixerNode недоступен — тоны выключены");
+        return;
+    }
+
+    AVAudioFormat *fmt = [mixer outputFormatForBus:0];
+    if (!fmt || fmt.sampleRate <= 0 || fmt.channelCount == 0) {
+        fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:1];
+    }
+    self.toneFormat = fmt;
+
+    self.tonePlayerNode = [[AVAudioPlayerNode alloc] init];
+    [self.audioEngine attachNode:self.tonePlayerNode];
+    [self.audioEngine connect:self.tonePlayerNode to:mixer format:fmt];
+
+    self.readyToneBuffer     = [self _toneBufferFreq:880.0 duration:0.10 format:fmt];  // A5, 100мс
+    self.submittedToneBuffer = [self _toneBufferFreq:587.33 duration:0.12 format:fmt]; // D5, 120мс
+
+    if (!self.tonePlayerNode.isPlaying) {
+        [self.tonePlayerNode play];
+    }
+    NSLog(@"[TARSHotword] Тоны подключены к engine (format=%@)", fmt);
+}
+
+/// Генерирует короткий синусоидальный тон с attack/release фейдом
+/// (чтобы не было щелчков на старте/конце).
+- (AVAudioPCMBuffer *)_toneBufferFreq:(double)freq duration:(double)dur format:(AVAudioFormat *)fmt {
+    AVAudioFrameCount frames = (AVAudioFrameCount)(fmt.sampleRate * dur);
+    AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:frames];
+    if (!buf) return nil;
+    buf.frameLength = frames;
+
+    AVAudioFrameCount attack  = (AVAudioFrameCount)MIN(frames / 4, (NSUInteger)(fmt.sampleRate * 0.005));  // 5мс
+    AVAudioFrameCount release = (AVAudioFrameCount)MIN(frames / 2, (NSUInteger)(fmt.sampleRate * 0.030)); // 30мс
+    double phaseInc = 2.0 * M_PI * freq / fmt.sampleRate;
+
+    for (AVAudioChannelCount ch = 0; ch < fmt.channelCount; ch++) {
+        float *samples = buf.floatChannelData[ch];
+        if (!samples) continue;
+        double phase = 0;
+        for (AVAudioFrameCount i = 0; i < frames; i++) {
+            double envelope = 0.6;  // -4 dB peak — достаточно громко, не оглушает
+            if (i < attack) {
+                envelope *= (double)i / (double)attack;
+            } else if (i > frames - release) {
+                envelope *= (double)(frames - i) / (double)release;
+            }
+            samples[i] = (float)(envelope * sin(phase));
+            phase += phaseInc;
+        }
+    }
+    return buf;
+}
+
+- (void)playReadyTone {
+    [self _scheduleTone:self.readyToneBuffer label:@"ready"];
+}
+
+- (void)playSubmittedTone {
+    [self _scheduleTone:self.submittedToneBuffer label:@"submitted"];
+}
+
+- (void)_scheduleTone:(AVAudioPCMBuffer *)buf label:(NSString *)label {
+    if (!self.audioEngine || !self.audioEngine.isRunning) {
+        NSLog(@"[TARSHotword] Тон '%@': engine не работает — пропуск", label);
+        return;
+    }
+    // Пытаемся подключить если ещё не подключено (например при первом вызове до полной инициализации).
+    [self _attachToneGenerator];
+    if (!self.tonePlayerNode || !buf) {
+        NSLog(@"[TARSHotword] Тон '%@': player/буфер недоступен", label);
+        return;
+    }
+    if (!self.tonePlayerNode.isPlaying) {
+        [self.tonePlayerNode play];
+    }
+    [self.tonePlayerNode scheduleBuffer:buf
+                                  atTime:nil
+                                 options:AVAudioPlayerNodeBufferInterrupts
+                       completionHandler:nil];
 }
 
 - (void)_installTap {
