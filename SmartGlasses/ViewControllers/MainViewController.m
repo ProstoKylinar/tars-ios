@@ -32,6 +32,12 @@
 // ── Режим ─────────────────────────────────────────────────────────────────
 @property (nonatomic, strong) NSArray<UIButton *> *modeChips;
 
+// ── Выбор языков перевода (появляется при выборе чипа "Перевод") ───────────
+@property (nonatomic, strong) UIView                 *langRow;
+@property (nonatomic, strong) UIButton               *langFromButton;
+@property (nonatomic, strong) UIButton               *langToButton;
+@property (nonatomic, strong) NSLayoutConstraint     *langRowHeightConstraint;
+
 // ── Нижние кнопки ──────────────────────────────────────────────────────────
 @property (nonatomic, strong) UIButton *connectButton;
 @property (nonatomic, strong) UIButton *galleryButton;
@@ -120,6 +126,7 @@
     [self _buildGlassesCard];
     [self _buildServerCard];
     [self _buildModeRow];
+    [self _buildLangRow];
     [self _buildBottomButtons];
     [self _buildSpinner];
     [self _activateConstraints];
@@ -287,6 +294,7 @@
 - (void)_chipTapped:(UIButton *)sender {
     NSInteger index = sender.tag;
     [self _setActiveChip:index];
+    [self _showLangRow:index == 3];  // 3 = Перевод
 
     // Очки должны быть подключены
     if (!self.bluetoothManager.isConnected) {
@@ -317,6 +325,179 @@
             }
         }
     }];
+}
+
+// ── Строка выбора языков (скрыта по умолчанию, видна в режиме "Перевод") ──
+
+- (void)_buildLangRow {
+    _langRow = [[UIView alloc] init];
+    _langRow.translatesAutoresizingMaskIntoConstraints = NO;
+    _langRow.clipsToBounds = YES;
+    _langRow.alpha = 0;
+    [self.view addSubview:_langRow];
+
+    _langFromButton = [self _langPill];
+    _langToButton   = [self _langPill];
+    [_langFromButton addTarget:self action:@selector(_pickFromLang) forControlEvents:UIControlEventTouchUpInside];
+    [_langToButton   addTarget:self action:@selector(_pickToLang)   forControlEvents:UIControlEventTouchUpInside];
+
+    UILabel *arrow = [[UILabel alloc] init];
+    arrow.text = @"→";
+    arrow.font = [UIFont systemFontOfSize:15 weight:UIFontWeightLight];
+    arrow.textColor = TARS_TEXT_DIM;
+    arrow.translatesAutoresizingMaskIntoConstraints = NO;
+    [arrow setContentHuggingPriority:999 forAxis:UILayoutConstraintAxisHorizontal];
+    [arrow setContentCompressionResistancePriority:999 forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_langFromButton, arrow, _langToButton]];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.spacing = TARS_GAP;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.distribution = UIStackViewDistributionFill;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [_langRow addSubview:stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor      constraintEqualToAnchor:_langRow.topAnchor],
+        [stack.bottomAnchor   constraintEqualToAnchor:_langRow.bottomAnchor],
+        [stack.leadingAnchor  constraintEqualToAnchor:_langRow.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:_langRow.trailingAnchor],
+    ]];
+
+    [self _updateLangButtons];
+}
+
+- (UIButton *)_langPill {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.backgroundColor    = TARS_RAISED;
+    b.layer.cornerRadius = TARS_RADIUS_SM;
+    b.layer.borderWidth  = TARS_BORDER_W;
+    b.layer.borderColor  = TARS_ACCENT_MID.CGColor;
+    b.tintColor          = TARS_ACCENT;
+    b.titleLabel.font    = TARS_FONT_CAPTION;
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    return b;
+}
+
+- (void)_updateLangButtons {
+    NSString *fromCode = self.glassesWrapper.translateFromLang ?: @"auto";
+    NSString *toCode   = self.glassesWrapper.translateToLang   ?: @"ru";
+    [_langFromButton setTitle:[self _langName:fromCode] forState:UIControlStateNormal];
+    [_langToButton   setTitle:[self _langName:toCode]   forState:UIControlStateNormal];
+}
+
+- (NSString *)_langName:(NSString *)code {
+    static NSDictionary<NSString *, NSString *> *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = @{
+            @"auto": @"Авто",
+            @"ru":   @"Русский",
+            @"en":   @"Английский",
+            @"zh":   @"Китайский",
+            @"es":   @"Испанский",
+            @"de":   @"Немецкий",
+            @"fr":   @"Французский",
+            @"ar":   @"Арабский",
+            @"ja":   @"Японский",
+            @"ko":   @"Корейский",
+            @"tr":   @"Турецкий",
+            @"it":   @"Итальянский",
+            @"pt":   @"Португальский",
+            @"uk":   @"Украинский",
+        };
+    });
+    return names[code] ?: code;
+}
+
+- (void)_showLangRow:(BOOL)show {
+    if (show) {
+        _langRowHeightConstraint.constant = 40;
+        _langRow.hidden = NO;
+        [UIView animateWithDuration:0.2 animations:^{
+            self->_langRow.alpha = 1;
+            [self.view layoutIfNeeded];
+        }];
+    } else {
+        _langRowHeightConstraint.constant = 0;
+        [UIView animateWithDuration:0.15 animations:^{
+            self->_langRow.alpha = 0;
+            [self.view layoutIfNeeded];
+        } completion:^(BOOL __unused f) {
+            self->_langRow.hidden = YES;
+        }];
+    }
+}
+
+- (void)_pickFromLang {
+    NSArray<NSDictionary *> *langs = @[
+        @{@"code": @"auto", @"name": @"Авто (определить)"},
+        @{@"code": @"ru",   @"name": @"Русский"},
+        @{@"code": @"en",   @"name": @"Английский"},
+        @{@"code": @"zh",   @"name": @"Китайский"},
+        @{@"code": @"es",   @"name": @"Испанский"},
+        @{@"code": @"de",   @"name": @"Немецкий"},
+        @{@"code": @"fr",   @"name": @"Французский"},
+        @{@"code": @"ar",   @"name": @"Арабский"},
+        @{@"code": @"ja",   @"name": @"Японский"},
+        @{@"code": @"ko",   @"name": @"Корейский"},
+        @{@"code": @"tr",   @"name": @"Турецкий"},
+        @{@"code": @"it",   @"name": @"Итальянский"},
+        @{@"code": @"pt",   @"name": @"Португальский"},
+        @{@"code": @"uk",   @"name": @"Украинский"},
+    ];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Язык оригинала"
+                                                                   message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary *lang in langs) {
+        NSString *code = lang[@"code"];
+        [alert addAction:[UIAlertAction actionWithTitle:lang[@"name"]
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *__unused a) {
+            self.glassesWrapper.translateFromLang = code;
+            [[NSUserDefaults standardUserDefaults] setObject:code forKey:@"TARSTranslateFrom"];
+            [self _updateLangButtons];
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    alert.popoverPresentationController.sourceView = _langFromButton;
+    alert.popoverPresentationController.sourceRect = _langFromButton.bounds;
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)_pickToLang {
+    NSArray<NSDictionary *> *langs = @[
+        @{@"code": @"ru",   @"name": @"Русский"},
+        @{@"code": @"en",   @"name": @"Английский"},
+        @{@"code": @"zh",   @"name": @"Китайский"},
+        @{@"code": @"es",   @"name": @"Испанский"},
+        @{@"code": @"de",   @"name": @"Немецкий"},
+        @{@"code": @"fr",   @"name": @"Французский"},
+        @{@"code": @"ar",   @"name": @"Арабский"},
+        @{@"code": @"ja",   @"name": @"Японский"},
+        @{@"code": @"ko",   @"name": @"Корейский"},
+        @{@"code": @"tr",   @"name": @"Турецкий"},
+        @{@"code": @"it",   @"name": @"Итальянский"},
+        @{@"code": @"pt",   @"name": @"Португальский"},
+        @{@"code": @"uk",   @"name": @"Украинский"},
+    ];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Язык перевода"
+                                                                   message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary *lang in langs) {
+        NSString *code = lang[@"code"];
+        [alert addAction:[UIAlertAction actionWithTitle:lang[@"name"]
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *__unused a) {
+            self.glassesWrapper.translateToLang = code;
+            [[NSUserDefaults standardUserDefaults] setObject:code forKey:@"TARSTranslateTo"];
+            [self _updateLangButtons];
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    alert.popoverPresentationController.sourceView = _langToButton;
+    alert.popoverPresentationController.sourceRect = _langToButton.bounds;
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 // ── Нижние кнопки ──────────────────────────────────────────────────────────
@@ -388,8 +569,13 @@
         [chips[3].widthAnchor  constraintEqualToConstant:chipW],
         [chips[3].heightAnchor constraintEqualToConstant:chipH],
 
-        // Спиннер
-        [_spinner.topAnchor    constraintEqualToAnchor:chips[0].bottomAnchor constant:g],
+        // Строка выбора языков (скрыта пока не активен режим "Перевод")
+        [_langRow.topAnchor      constraintEqualToAnchor:chips[0].bottomAnchor constant:g],
+        [_langRow.leadingAnchor  constraintEqualToAnchor:self.view.leadingAnchor constant:m],
+        [_langRow.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
+
+        // Спиннер — под строкой языков
+        [_spinner.topAnchor    constraintEqualToAnchor:_langRow.bottomAnchor constant:g],
         [_spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
 
         // Кнопка галереи
@@ -409,6 +595,9 @@
         [_settingsButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-m],
         [_settingsButton.heightAnchor constraintEqualToConstant:bh],
     ]];
+
+    _langRowHeightConstraint = [_langRow.heightAnchor constraintEqualToConstant:0];
+    _langRowHeightConstraint.active = YES;
 }
 
 #pragma mark - Действия кнопок
@@ -546,6 +735,7 @@
         }
         self.modeLabel.text = title;
         [self _setActiveChip:chipIdx];
+        [self _showLangRow:mode == TARSRequestModeTranslate];
     });
 }
 

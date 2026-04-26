@@ -67,6 +67,9 @@ typedef NS_ENUM(NSInteger, GlassesVisionMode) {
 /// Текущий режим запроса
 @property (nonatomic, assign, readonly) TARSRequestMode currentMode;
 
+/// Исходный язык перевода ("auto" = определить автоматически). Сохраняется в NSUserDefaults.
+@property (nonatomic, copy) NSString *translateFromLang;
+
 /// Язык перевода (цель, например "ru"). Берётся из NSUserDefaults.
 @property (nonatomic, copy) NSString *translateToLang;
 

@@ -17,8 +17,9 @@
 #import <Speech/Speech.h>
 #import <AVFoundation/AVFoundation.h>
 
-/// Ключ языка перевода в NSUserDefaults
-static NSString *const kTranslateLangKey = @"TARSTranslateTo";
+/// Ключи языков перевода в NSUserDefaults
+static NSString *const kTranslateLangKey     = @"TARSTranslateTo";
+static NSString *const kTranslateFromLangKey = @"TARSTranslateFrom";
 /// Ключ режима vision в NSUserDefaults
 static NSString *const kVisionModeKey = @"TARSVisionMode";
 
@@ -70,6 +71,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
         NSString *savedLang = [[NSUserDefaults standardUserDefaults] stringForKey:kTranslateLangKey];
         _translateToLang = savedLang.length > 0 ? savedLang : @"ru";
+
+        NSString *savedFromLang = [[NSUserDefaults standardUserDefaults] stringForKey:kTranslateFromLangKey];
+        _translateFromLang = savedFromLang.length > 0 ? savedFromLang : @"auto";
 
         _visionMode = (GlassesVisionMode)[[NSUserDefaults standardUserDefaults] integerForKey:kVisionModeKey];
 
@@ -447,7 +451,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     switch (self.currentMode) {
         case TARSRequestModeTranslate: {
             [[GatewayService shared] translateText:message
-                                          fromLang:@"auto"
+                                          fromLang:self.translateFromLang
                                             toLang:self.translateToLang
                                         completion:^(NSString *translation, NSError *error) {
                 [self handleServerResponse:translation error:error];
@@ -715,7 +719,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     switch (self.currentMode) {
         case TARSRequestModeTranslate: {
             [[GatewayService shared] translateText:trimmed
-                                          fromLang:@"auto"
+                                          fromLang:self.translateFromLang
                                             toLang:self.translateToLang
                                         completion:^(NSString *translation, NSError *error) {
                 [self handleServerResponse:translation error:error];
