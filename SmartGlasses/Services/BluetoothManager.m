@@ -40,6 +40,10 @@
 /// Имя подключённого устройства (внутреннее)
 @property (nonatomic, copy, readwrite, nullable) NSString *connectedDeviceName;
 
+/// Периферия, восстановленная через willRestoreState — обрабатываем после PoweredOn,
+/// потому что willRestoreState стреляет ДО того как CBCentralManager становится PoweredOn.
+@property (nonatomic, strong, nullable) CBPeripheral *pendingRestoredPeripheral;
+
 @end
 
 @implementation TARSBluetoothManager
@@ -193,6 +197,25 @@
     if (self.delegate && [self.delegate respondsToSelector:@selector(bluetoothManagerDidUpdateAvailability:)]) {
         [self.delegate bluetoothManagerDidUpdateAvailability:available];
     }
+
+    // Отложенная обработка восстановленной периферии:
+    // willRestoreState сохранил её сюда, потому что BT ещё не был PoweredOn.
+    // Теперь можно безопасно зарегистрировать в QCSDK или инициировать connect.
+    if (available && self.pendingRestoredPeripheral) {
+        CBPeripheral *p = self.pendingRestoredPeripheral;
+        self.pendingRestoredPeripheral = nil;
+
+        if (p.state == CBPeripheralStateConnected) {
+            NSLog(@"[TARSBluetoothManager] PoweredOn: обрабатываем восстановленную периферию (уже подключена)");
+            [self centralManager:central didConnectPeripheral:p];
+        } else {
+            NSLog(@"[TARSBluetoothManager] PoweredOn: инициируем connect к восстановленной периферии (state=%ld)",
+                  (long)p.state);
+            self.connectionState = BluetoothConnectionStateConnecting;
+            NSDictionary *opts = @{CBConnectPeripheralOptionNotifyOnDisconnectionKey: @YES};
+            [self.centralManager connectPeripheral:p options:opts];
+        }
+    }
 }
 
 - (void)centralManager:(CBCentralManager *)central
@@ -293,32 +316,22 @@ didFailToConnectPeripheral:(CBPeripheral *)peripheral
 
 - (void)centralManager:(CBCentralManager *)central willRestoreState:(NSDictionary *)dict {
     // Восстановление состояния после kill/relaunch.
-    // iOS отдаёт сюда периферии которые БЫЛИ подключены или подключались.
+    // ВАЖНО: этот метод вызывается ДО centralManagerDidUpdateState,
+    // то есть CBCentralManager ещё НЕ в состоянии PoweredOn.
+    // Любые BT-операции здесь дадут "API MISUSE: can only accept this command while powered on".
+    // Поэтому только сохраняем периферию — обрабатываем в centralManagerDidUpdateState.
     NSArray<CBPeripheral *> *peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey];
-    NSLog(@"[TARSBluetoothManager] Восстановление состояния BT, устройств: %lu", (unsigned long)peripherals.count);
+    NSLog(@"[TARSBluetoothManager] willRestoreState: устройств=%lu (обработаем после PoweredOn)",
+          (unsigned long)peripherals.count);
 
     if (peripherals.count == 0) return;
 
     CBPeripheral *p = peripherals.firstObject;
     self.connectedPeripheral = p;
+    self.pendingRestoredPeripheral = p;
 
-    // Если устройство УЖЕ подключено на BLE-уровне (типичный кейс kill+relaunch
-    // когда очки оставались в коннекте) — didConnectPeripheral сам не сработает,
-    // надо вручную вызвать нашу логику регистрации в QCSDK.
-    if (p.state == CBPeripheralStateConnected) {
-        NSLog(@"[TARSBluetoothManager] Восстановленное устройство УЖЕ подключено — регистрируем в SDK");
-        // Вызываем тот же код, что и обычный didConnectPeripheral — он зарегистрирует в QCSDK,
-        // выставит state=Connected и пнёт делегата (запустится setupSDK → hotword и т.д.)
-        [self centralManager:central didConnectPeripheral:p];
-    } else {
-        // На всякий случай инициируем переподключение — система сама добьётся коннекта
-        // если устройство в радиусе.
-        NSLog(@"[TARSBluetoothManager] Восстановленное устройство не подключено (state=%ld) — инициируем connect",
-              (long)p.state);
-        self.connectionState = BluetoothConnectionStateConnecting;
-        NSDictionary *opts = @{CBConnectPeripheralOptionNotifyOnDisconnectionKey: @YES};
-        [self.centralManager connectPeripheral:p options:opts];
-    }
+    NSLog(@"[TARSBluetoothManager] Периферия '%@' (state=%ld) сохранена — ждём PoweredOn",
+          p.name ?: @"(без имени)", (long)p.state);
 }
 
 @end

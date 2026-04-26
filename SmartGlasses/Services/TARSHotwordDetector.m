@@ -41,11 +41,11 @@ static NSArray<NSString *> *kCancelKeywords;
 @property (nonatomic, strong, nullable) AVAudioFormat *tapFormat;
 @property (nonatomic, assign) BOOL restartPending;
 
-// ── Тоны (играют через engine → A2DP-очки, не через AudioServicesSystemSound) ──
-@property (nonatomic, strong, nullable) AVAudioPlayerNode *tonePlayerNode;
-@property (nonatomic, strong, nullable) AVAudioPCMBuffer  *readyToneBuffer;
-@property (nonatomic, strong, nullable) AVAudioPCMBuffer  *submittedToneBuffer;
-@property (nonatomic, strong, nullable) AVAudioFormat     *toneFormat;
+// ── Тоны: AVAudioPlayer с in-memory WAV. Идёт через текущий audio route
+//        (A2DP в очки если подключены). НЕ привязан к нашему AVAudioEngine —
+//        не ломается при пересборке audio-графа после engine.start().
+@property (nonatomic, strong, nullable) AVAudioPlayer *readyTonePlayer;
+@property (nonatomic, strong, nullable) AVAudioPlayer *submittedTonePlayer;
 
 @end
 
@@ -159,15 +159,15 @@ static NSArray<NSString *> *kCancelKeywords;
 - (void)teardownAudioSession {
     [self stopListening];
 
-    // Очистка тон-генератора
-    if (self.tonePlayerNode) {
-        if (self.tonePlayerNode.isPlaying) [self.tonePlayerNode stop];
-        if (self.audioEngine) [self.audioEngine detachNode:self.tonePlayerNode];
-        self.tonePlayerNode = nil;
+    // Очистка AVAudioPlayer-тонов
+    if (self.readyTonePlayer) {
+        [self.readyTonePlayer stop];
+        self.readyTonePlayer = nil;
     }
-    self.readyToneBuffer = nil;
-    self.submittedToneBuffer = nil;
-    self.toneFormat = nil;
+    if (self.submittedTonePlayer) {
+        [self.submittedTonePlayer stop];
+        self.submittedTonePlayer = nil;
+    }
 
     // Полное разрушение engine + сессии
     if (self.audioEngine) {
@@ -258,136 +258,125 @@ static NSArray<NSString *> *kCancelKeywords;
             // НЕ уничтожаем engine при ошибке — попробуем ещё раз позже из foreground.
             return NO;
         }
-        // engine.start может внутренне пересобрать audio-граф — старые connections
-        // от tonePlayerNode к mixer теряются (краш "player started when in a disconnected state"
-        // при .play). Принудительно пересоздаём player после каждого engine.start.
-        if (self.tonePlayerNode) {
-            @try { [self.audioEngine detachNode:self.tonePlayerNode]; } @catch (NSException *e) {}
-            self.tonePlayerNode = nil;
-            self.readyToneBuffer = nil;
-            self.submittedToneBuffer = nil;
-        }
     }
 
-    [self _attachToneGenerator];
+    [self _ensureTonePlayers];
 
     self.isEngineRunning = YES;
     return YES;
 }
 
-#pragma mark - Тоны через engine (играют в A2DP-очки)
+#pragma mark - Тоны: AVAudioPlayer с in-memory WAV
 
-/// Подключает AVAudioPlayerNode к работающему engine для воспроизведения тонов.
-/// Идемпотентно: если уже подключён к этому engine — выходит.
-/// Тоны идут через mainMixer → outputNode → A2DP роут (тот же путь что TTS),
-/// поэтому всегда слышны в очках, а не в наушном динамике iPhone.
-- (void)_attachToneGenerator {
-    if (!self.audioEngine) return;
-
-    // Если player был привязан к старому (уничтоженному) engine — обнуляем,
-    // иначе .play на orphan-player крашит "player started when in a disconnected state".
-    if (self.tonePlayerNode && self.tonePlayerNode.engine != self.audioEngine) {
-        self.tonePlayerNode = nil;
-        self.readyToneBuffer = nil;
-        self.submittedToneBuffer = nil;
+/// Создаёт AVAudioPlayer-ы для двух тонов один раз. AVAudioPlayer проще и надёжнее
+/// AVAudioPlayerNode: не нужно подключать к engine, не ломается при пересборке графа,
+/// автоматически использует текущий audio route (A2DP в очки если подключены).
+- (void)_ensureTonePlayers {
+    if (!self.readyTonePlayer) {
+        self.readyTonePlayer = [self _audioPlayerForToneFreq:880.0 duration:0.10]; // A5, 100мс
     }
-    if (self.tonePlayerNode) return;  // уже подключено к текущему engine
-
-    @try {
-        // Стандартный формат — mainMixer сам ресемплирует под hardware (48kHz/A2DP/...).
-        // Запрашивать formatForBus у mixer на свежем engine ненадёжно — даёт мусор.
-        AVAudioFormat *fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:1];
-        self.toneFormat = fmt;
-
-        AVAudioPlayerNode *node = [[AVAudioPlayerNode alloc] init];
-        [self.audioEngine attachNode:node];
-        [self.audioEngine connect:node to:self.audioEngine.mainMixerNode format:fmt];
-
-        self.tonePlayerNode      = node;
-        self.readyToneBuffer     = [self _toneBufferFreq:880.0  duration:0.10 format:fmt]; // A5, 100мс
-        self.submittedToneBuffer = [self _toneBufferFreq:587.33 duration:0.12 format:fmt]; // D5, 120мс
-
-        // .play НЕ вызываем здесь — engine может быть ещё не полностью готов.
-        // Player запускается лениво при первом scheduleBuffer в _scheduleTone.
-        NSLog(@"[TARSHotword] Тоны подключены к engine (format=%@)", fmt);
-    } @catch (NSException *e) {
-        NSLog(@"[TARSHotword] Ошибка подключения тонов: %@", e);
-        self.tonePlayerNode = nil;
-        self.readyToneBuffer = nil;
-        self.submittedToneBuffer = nil;
+    if (!self.submittedTonePlayer) {
+        self.submittedTonePlayer = [self _audioPlayerForToneFreq:587.33 duration:0.12]; // D5, 120мс
     }
 }
 
-/// Генерирует короткий синусоидальный тон с attack/release фейдом
-/// (чтобы не было щелчков на старте/конце).
-- (AVAudioPCMBuffer *)_toneBufferFreq:(double)freq duration:(double)dur format:(AVAudioFormat *)fmt {
-    AVAudioFrameCount frames = (AVAudioFrameCount)(fmt.sampleRate * dur);
-    AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:frames];
-    if (!buf) return nil;
-    buf.frameLength = frames;
+- (AVAudioPlayer *)_audioPlayerForToneFreq:(double)freq duration:(double)dur {
+    NSData *wav = [self _generateToneWAVFreq:freq duration:dur];
+    if (!wav) return nil;
 
-    AVAudioFrameCount attack  = (AVAudioFrameCount)MIN(frames / 4, (NSUInteger)(fmt.sampleRate * 0.005));  // 5мс
-    AVAudioFrameCount release = (AVAudioFrameCount)MIN(frames / 2, (NSUInteger)(fmt.sampleRate * 0.030)); // 30мс
-    double phaseInc = 2.0 * M_PI * freq / fmt.sampleRate;
-
-    for (AVAudioChannelCount ch = 0; ch < fmt.channelCount; ch++) {
-        float *samples = buf.floatChannelData[ch];
-        if (!samples) continue;
-        double phase = 0;
-        for (AVAudioFrameCount i = 0; i < frames; i++) {
-            double envelope = 0.6;  // -4 dB peak — достаточно громко, не оглушает
-            if (i < attack) {
-                envelope *= (double)i / (double)attack;
-            } else if (i > frames - release) {
-                envelope *= (double)(frames - i) / (double)release;
-            }
-            samples[i] = (float)(envelope * sin(phase));
-            phase += phaseInc;
-        }
+    NSError *err = nil;
+    AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithData:wav fileTypeHint:AVFileTypeWAVE error:&err];
+    if (err || !p) {
+        NSLog(@"[TARSHotword] Ошибка создания AVAudioPlayer для тона: %@", err.localizedDescription);
+        return nil;
     }
-    return buf;
+    p.volume = 0.9;
+    [p prepareToPlay];
+    NSLog(@"[TARSHotword] Тон-плеер готов: %.0fHz, %.2fс", freq, dur);
+    return p;
+}
+
+/// Генерирует WAV-файл в памяти: PCM 16-bit, 44.1kHz, mono, синус с attack/release фейдом.
+- (NSData *)_generateToneWAVFreq:(double)freq duration:(double)dur {
+    const uint32_t sampleRate = 44100;
+    const uint16_t channels = 1;
+    const uint16_t bitsPerSample = 16;
+    uint32_t numSamples = (uint32_t)(sampleRate * dur);
+    uint32_t dataSize = numSamples * channels * (bitsPerSample / 8);
+    uint32_t byteRate = sampleRate * channels * (bitsPerSample / 8);
+    uint16_t blockAlign = channels * (bitsPerSample / 8);
+
+    NSMutableData *wav = [NSMutableData dataWithCapacity:44 + dataSize];
+
+    // RIFF header
+    [wav appendBytes:"RIFF" length:4];
+    uint32_t riffSize = 36 + dataSize;
+    [wav appendBytes:&riffSize length:4];
+    [wav appendBytes:"WAVE" length:4];
+
+    // fmt subchunk
+    [wav appendBytes:"fmt " length:4];
+    uint32_t fmtSize = 16;
+    [wav appendBytes:&fmtSize length:4];
+    uint16_t audioFormat = 1;  // PCM
+    [wav appendBytes:&audioFormat length:2];
+    [wav appendBytes:&channels length:2];
+    [wav appendBytes:&sampleRate length:4];
+    [wav appendBytes:&byteRate length:4];
+    [wav appendBytes:&blockAlign length:2];
+    [wav appendBytes:&bitsPerSample length:2];
+
+    // data subchunk
+    [wav appendBytes:"data" length:4];
+    [wav appendBytes:&dataSize length:4];
+
+    // Сэмплы с attack/release envelope (чтобы не было щелчков)
+    int16_t *samples = malloc(dataSize);
+    if (!samples) return nil;
+
+    uint32_t attack  = (uint32_t)(sampleRate * 0.005);   // 5мс
+    uint32_t release = (uint32_t)(sampleRate * 0.030);   // 30мс
+    double phaseInc = 2.0 * M_PI * freq / sampleRate;
+    double phase = 0;
+
+    for (uint32_t i = 0; i < numSamples; i++) {
+        double envelope = 0.7;  // ~-3dB
+        if (i < attack)                    envelope *= (double)i / (double)attack;
+        else if (i > numSamples - release) envelope *= (double)(numSamples - i) / (double)release;
+        samples[i] = (int16_t)(envelope * 32767.0 * sin(phase));
+        phase += phaseInc;
+    }
+    [wav appendBytes:samples length:dataSize];
+    free(samples);
+
+    return wav;
 }
 
 - (void)playReadyTone {
-    [self _scheduleTone:self.readyToneBuffer label:@"ready"];
+    [self _ensureTonePlayers];
+    [self _playTone:self.readyTonePlayer label:@"ready"];
 }
 
 - (void)playSubmittedTone {
-    [self _scheduleTone:self.submittedToneBuffer label:@"submitted"];
+    [self _ensureTonePlayers];
+    [self _playTone:self.submittedTonePlayer label:@"submitted"];
 }
 
-- (void)_scheduleTone:(AVAudioPCMBuffer *)buf label:(NSString *)label {
-    if (!buf) return;
-    if (!self.audioEngine || !self.audioEngine.isRunning) {
-        NSLog(@"[TARSHotword] Тон '%@': engine не работает — пропуск", label);
-        return;
-    }
-    // Пере-подключение если orphan / отсутствует
-    [self _attachToneGenerator];
-    AVAudioPlayerNode *player = self.tonePlayerNode;
+- (void)_playTone:(AVAudioPlayer *)player label:(NSString *)label {
     if (!player) {
-        NSLog(@"[TARSHotword] Тон '%@': player недоступен", label);
+        NSLog(@"[TARSHotword] Тон '%@': player не создан", label);
         return;
     }
-    // Доп. защита: если player каким-то образом отвязался от engine между attach и play
-    if (player.engine != self.audioEngine) {
-        NSLog(@"[TARSHotword] Тон '%@': player engine mismatch — пропуск", label);
-        self.tonePlayerNode = nil;
-        return;
-    }
-
     @try {
-        if (!player.isPlaying) {
-            [player play];
+        if (player.isPlaying) {
+            player.currentTime = 0;
         }
-        [player scheduleBuffer:buf
-                         atTime:nil
-                        options:AVAudioPlayerNodeBufferInterrupts
-              completionHandler:nil];
+        BOOL ok = [player play];
+        if (!ok) {
+            NSLog(@"[TARSHotword] Тон '%@': play вернул NO", label);
+        }
     } @catch (NSException *e) {
-        // "player started when in a disconnected state" и подобные — не крашим app.
-        NSLog(@"[TARSHotword] Тон '%@': исключение от AVAudioPlayerNode: %@", label, e.reason);
-        self.tonePlayerNode = nil;
+        NSLog(@"[TARSHotword] Тон '%@': исключение: %@", label, e.reason);
     }
 }
 
