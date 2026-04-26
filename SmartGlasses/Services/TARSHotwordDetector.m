@@ -7,6 +7,7 @@
 #import <Speech/Speech.h>
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <UIKit/UIKit.h>
 
 static NSArray<NSString *> *kTARSKeywords;
 static NSArray<NSString *> *kCancelKeywords;
@@ -77,8 +78,20 @@ static NSArray<NSString *> *kCancelKeywords;
         _tapInstalled = NO;
         _tapFormat = nil;
         _restartPending = NO;
+
+        // Lifecycle observers — safety net на случай если engine всё-таки упадёт
+        // (interruption от звонка, Siri и т.п.) и iOS сможет его поднять только в foreground.
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(appDidEnterBackground)
+                   name:UIApplicationDidEnterBackgroundNotification object:nil];
+        [nc addObserver:self selector:@selector(appWillEnterForeground)
+                   name:UIApplicationWillEnterForegroundNotification object:nil];
     }
     return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 #pragma mark - Permissions
@@ -122,28 +135,19 @@ static NSArray<NSString *> *kCancelKeywords;
     [self _cancelQueryTimeout];
     [self _stopRecognitionTaskOnly];
 
-    if (self.audioEngine) {
-        if (self.tapInstalled) {
-            [self.audioEngine.inputNode removeTapOnBus:0];
-            self.tapInstalled = NO;
-        }
-
-        if (self.audioEngine.isRunning) {
-            [self.audioEngine stop];
-        }
-
-        [self.audioEngine reset];
-    }
-
-    self.audioEngine = nil;
-    self.tapFormat = nil;
     self.activeQueryRecognizer = nil;
     self.isListening = NO;
-    self.isEngineRunning = NO;
     self.isInCancelMode = NO;
     self.isInQueryMode = NO;
 
-    NSLog(@"[TARSHotword] Остановил прослушивание (сессия осталась активной)");
+    // КРИТИЧНО для работы в background: НЕ трогаем engine, tap, сессию.
+    // Engine продолжает крутиться постоянно (с момента первого setupSDK),
+    // tap собирает аудио-буферы — но т.к. recognitionRequest = nil, буферы
+    // просто отбрасываются. Это позволяет в background снова создать
+    // recognition task без вызовов setCategory/startEngine, которые в фоне
+    // падают с error 560557684 / 2003329396.
+    // Полная очистка только в teardownAudioSession (при отключении очков).
+    NSLog(@"[TARSHotword] Остановил распознавание (engine продолжает работать)");
 }
 
 - (void)teardownAudioSession {
@@ -181,27 +185,18 @@ static NSArray<NSString *> *kCancelKeywords;
         return NO;
     }
 
-    if (self.restartPending) {
-        NSLog(@"[TARSHotword] Restart pending, skip early engine start");
-        return NO;
+    // FAST PATH: engine уже работает с tap — ничего не делаем.
+    // Это критично для background: setCategory/setActive/start_audio_engine
+    // в фоне падают с error 560557684 / 2003329396 (kAudioUnitErr_FailedInitialization).
+    // Если engine был поднят в foreground при первом подключении очков,
+    // он продолжает работать и в background — ему не нужна переинициализация.
+    if (self.audioEngine && self.audioEngine.isRunning && self.tapInstalled) {
+        self.isEngineRunning = YES;
+        return YES;
     }
 
+    // SLOW PATH: первая инициализация (foreground gateway, после setupSDK).
     NSError *error = nil;
-
-    if (self.audioEngine) {
-        if (self.tapInstalled) {
-            [self.audioEngine.inputNode removeTapOnBus:0];
-            self.tapInstalled = NO;
-        }
-
-        if (self.audioEngine.isRunning) {
-            [self.audioEngine stop];
-        }
-
-        [self.audioEngine reset];
-        self.audioEngine = nil;
-        self.tapFormat = nil;
-    }
 
     if (![self _configureSessionForHotword:&error]) {
         NSLog(@"[TARSHotword] Ошибка настройки AVAudioSession: %@", error.localizedDescription);
@@ -210,26 +205,28 @@ static NSArray<NSString *> *kCancelKeywords;
 
     NSLog(@"[TARSHotword] currentRoute before engine start: %@", [AVAudioSession sharedInstance].currentRoute);
 
-    self.audioEngine = [[AVAudioEngine alloc] init];
     if (!self.audioEngine) {
-        NSLog(@"[TARSHotword] Не удалось создать AVAudioEngine");
-        return NO;
+        self.audioEngine = [[AVAudioEngine alloc] init];
+        if (!self.audioEngine) {
+            NSLog(@"[TARSHotword] Не удалось создать AVAudioEngine");
+            return NO;
+        }
     }
 
-    [self _installTap];
-    self.tapInstalled = YES;
+    if (!self.tapInstalled) {
+        [self _installTap];
+        self.tapInstalled = YES;
+    }
 
-    [self.audioEngine prepare];
-    error = nil;
-    [self.audioEngine startAndReturnError:&error];
-    if (error) {
-        NSLog(@"[TARSHotword] Ошибка запуска AVAudioEngine: %@", error.localizedDescription);
-        [self.audioEngine.inputNode removeTapOnBus:0];
-        self.tapInstalled = NO;
-        [self.audioEngine reset];
-        self.audioEngine = nil;
-        self.tapFormat = nil;
-        return NO;
+    if (!self.audioEngine.isRunning) {
+        [self.audioEngine prepare];
+        error = nil;
+        [self.audioEngine startAndReturnError:&error];
+        if (error) {
+            NSLog(@"[TARSHotword] Ошибка запуска AVAudioEngine: %@", error.localizedDescription);
+            // НЕ уничтожаем engine при ошибке — попробуем ещё раз позже из foreground.
+            return NO;
+        }
     }
 
     self.isEngineRunning = YES;
@@ -580,47 +577,24 @@ static NSArray<NSString *> *kCancelKeywords;
 
 - (void)appWillEnterForeground {
     NSLog(@"[TARSHotword] App will enter foreground");
-    if (self.isListening) {
-        [self restartListeningAfterSpeech];
+    // Если engine жив и listening — ничего не делаем, всё уже работает.
+    // Если engine упал (редкий случай — interruption от звонка и т.п.),
+    // startListening поднимет его (мы в foreground, setCategory сработает).
+    if (!self.audioEngine || !self.audioEngine.isRunning) {
+        NSLog(@"[TARSHotword] Engine не работает — поднимаем (мы в foreground)");
+        [self startListening];
     }
 }
 
 #pragma mark - Restart after TTS
 
+/// УСТАРЕЛО: оставлено для обратной совместимости. Полный рестарт engine
+/// в background всегда падает (AUIOClient_StartIO failed 2003329396 =
+/// kAudioUnitErr_FailedInitialization). Engine теперь живёт постоянно;
+/// после TTS достаточно вызвать обычный startListening — он создаст
+/// новый recognition task поверх живого engine без переинициализации.
 - (void)restartListeningAfterSpeech {
-    NSLog(@"[TARSHotword] Restart after speech");
-    [self _cancelQueryTimeout];
-    [self _stopRecognitionTaskOnly];
-
-    self.restartPending = YES;
-
-    if (self.audioEngine) {
-        if (self.tapInstalled) {
-            [self.audioEngine.inputNode removeTapOnBus:0];
-            self.tapInstalled = NO;
-        }
-
-        if (self.audioEngine.isRunning) {
-            [self.audioEngine stop];
-        }
-
-        [self.audioEngine reset];
-    }
-
-    self.audioEngine = nil;
-    self.tapFormat = nil;
-    self.activeQueryRecognizer = nil;
-    self.isEngineRunning = NO;
-    self.isListening = NO;
-    self.isInCancelMode = NO;
-    self.isInQueryMode = NO;
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (!self.restartPending) return;
-        self.restartPending = NO;
-        [self startListening];
-    });
+    [self startListening];
 }
 
 #pragma mark - Session
@@ -628,27 +602,18 @@ static NSArray<NSString *> *kCancelKeywords;
 - (BOOL)_configureSessionForHotword:(NSError **)error {
     AVAudioSession *session = [AVAudioSession sharedInstance];
 
+    // PlayAndRecord — для записи и воспроизведения TTS одновременно.
+    // mode=Default — обычный режим (не Measurement, который выключает обработку).
+    // AllowBluetoothA2DP — TTS играет в очки через A2DP (стерео аудио-выход).
+    // НЕ ставим AllowBluetooth — это HFP-профиль с BT-микрофоном, который у нас не нужен
+    // (используем iPhone mic) и сильно портит роут (обнаружено в логах: input стал BluetoothHFP).
+    // DefaultToSpeaker — без A2DP-устройства звук идёт в спикер, а не в наушный Receiver.
     [session setCategory:AVAudioSessionCategoryPlayAndRecord
-                    mode:AVAudioSessionModeMeasurement
-                 options:AVAudioSessionCategoryOptionAllowBluetooth
-                       | AVAudioSessionCategoryOptionAllowBluetoothA2DP
-                       | AVAudioSessionCategoryOptionMixWithOthers
-                       | AVAudioSessionCategoryOptionDuckOthers
+                    mode:AVAudioSessionModeDefault
+                 options:AVAudioSessionCategoryOptionAllowBluetoothA2DP
+                       | AVAudioSessionCategoryOptionDefaultToSpeaker
                    error:error];
     if (*error) return NO;
-
-    AVAudioSessionPortDescription *builtInMic = nil;
-    for (AVAudioSessionPortDescription *input in session.availableInputs) {
-        if ([input.portType isEqualToString:AVAudioSessionPortBuiltInMic]) {
-            builtInMic = input;
-            break;
-        }
-    }
-
-    if (builtInMic) {
-        [session setPreferredInput:builtInMic error:error];
-        if (*error) return NO;
-    }
 
     [session setActive:YES error:error];
     if (*error) return NO;

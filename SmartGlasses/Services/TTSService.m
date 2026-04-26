@@ -23,6 +23,9 @@
     if (self) {
         _synthesizer = [[AVSpeechSynthesizer alloc] init];
         _synthesizer.delegate = self;
+        // Использовать сессию приложения (PlayAndRecord, выставленная TARSHotwordDetector).
+        // Без этого AVSpeechSynthesizer мог бы переключить категорию и оставить её другой.
+        _synthesizer.usesApplicationAudioSession = YES;
         _language = @"ru-RU";
         _rate = AVSpeechUtteranceDefaultSpeechRate;
         _isSpeaking = NO;
@@ -37,27 +40,11 @@
         [self.synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
     }
 
-    NSError *error = nil;
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-
-    [session setCategory:AVAudioSessionCategoryPlayAndRecord
-                    mode:AVAudioSessionModeDefault
-                 options:AVAudioSessionCategoryOptionAllowBluetooth
-                       | AVAudioSessionCategoryOptionAllowBluetoothA2DP
-                       | AVAudioSessionCategoryOptionMixWithOthers
-                       | AVAudioSessionCategoryOptionDuckOthers
-                   error:&error];
-    if (error) {
-        NSLog(@"[TTSService] setCategory error: %@", error.localizedDescription);
-    }
-
-    error = nil;
-    [session setActive:YES error:&error];
-    if (error) {
-        NSLog(@"[TTSService] setActive error: %@", error.localizedDescription);
-    }
-
-    NSLog(@"[TTSService] route before speak: %@", session.currentRoute);
+    // НЕ трогаем AVAudioSession — категорию выставил TARSHotwordDetector
+    // (PlayAndRecord + AllowBluetoothA2DP + DefaultToSpeaker). AVSpeechSynthesizer
+    // с usesApplicationAudioSession=YES играет через эту сессию без перенастройки,
+    // что критично в background: setCategory в фоне падает с error 560557684.
+    NSLog(@"[TTSService] route before speak: %@", [AVAudioSession sharedInstance].currentRoute);
 
     AVSpeechUtterance *utterance = [[AVSpeechUtterance alloc] initWithString:text];
     utterance.voice = [self bestVoiceForLanguage:self.language];
