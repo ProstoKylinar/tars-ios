@@ -8,6 +8,16 @@
 
 /* Begin PBXBuildFile section */
 		AA1313862E2F904500B03938 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = AA13137D2E2F904500B03938 /* main.m */; };
+		AA1313892E2F904500B03938 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA1313792E2F904500B03938 /* Assets.xcassets */; };
+		AA13138B2E2F904500B03938 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA13137C2E2F904500B03938 /* LaunchScreen.storyboard */; };
+		AA14CD5E2EE1965300426673 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA14CD5D2EE1965300426673 /* Foundation.framework */; };
+		AA90871D2E50E7D0006703ED /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA90871C2E50E7D0006703ED /* UIKit.framework */; };
+		AACF22AD2F14D10C0075FBDD /* QCSDK.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AAC3CB752E5019E800CDB083 /* QCSDK.framework */; };
+		AACF22AE2F14D10C0075FBDD /* QCSDK.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = AAC3CB752E5019E800CDB083 /* QCSDK.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		AACF22B02F14D10D0075FBDD /* JLLogHelper.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AACF22A02F14D0260075FBDD /* JLLogHelper.framework */; };
+		AACF22B12F14D10D0075FBDD /* JLLogHelper.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = AACF22A02F14D0260075FBDD /* JLLogHelper.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		AACF22B22F14D10F0075FBDD /* JLAudioUnitKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AACF22A12F14D0260075FBDD /* JLAudioUnitKit.framework */; };
+		AACF22B32F14D10F0075FBDD /* JLAudioUnitKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = AACF22A12F14D0260075FBDD /* JLAudioUnitKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		BB00000200000002AA000001 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000002AA000001 /* AppDelegate.m */; };
 		BB00000200000004AA000001 /* SceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000004AA000001 /* SceneDelegate.m */; };
 		BB00000200000006AA000001 /* GatewayResponse.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000006AA000001 /* GatewayResponse.m */; };
@@ -26,16 +36,6 @@
 		BB00000200000020AA000001 /* TARSHUDPanel.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000021AA000001 /* TARSHUDPanel.m */; };
 		BB00000200000021AA000001 /* TARSCommandChip.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000023AA000001 /* TARSCommandChip.m */; };
 		BB00000200000022AA000001 /* TARSPrimaryButton.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000025AA000001 /* TARSPrimaryButton.m */; };
-		AA1313892E2F904500B03938 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA1313792E2F904500B03938 /* Assets.xcassets */; };
-		AA13138B2E2F904500B03938 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA13137C2E2F904500B03938 /* LaunchScreen.storyboard */; };
-		AA14CD5E2EE1965300426673 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA14CD5D2EE1965300426673 /* Foundation.framework */; };
-		AA90871D2E50E7D0006703ED /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA90871C2E50E7D0006703ED /* UIKit.framework */; };
-		AACF22AD2F14D10C0075FBDD /* QCSDK.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AAC3CB752E5019E800CDB083 /* QCSDK.framework */; };
-		AACF22AE2F14D10C0075FBDD /* QCSDK.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = AAC3CB752E5019E800CDB083 /* QCSDK.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
-		AACF22B02F14D10D0075FBDD /* JLLogHelper.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AACF22A02F14D0260075FBDD /* JLLogHelper.framework */; };
-		AACF22B12F14D10D0075FBDD /* JLLogHelper.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = AACF22A02F14D0260075FBDD /* JLLogHelper.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
-		AACF22B22F14D10F0075FBDD /* JLAudioUnitKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AACF22A12F14D0260075FBDD /* JLAudioUnitKit.framework */; };
-		AACF22B32F14D10F0075FBDD /* JLAudioUnitKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = AACF22A12F14D0260075FBDD /* JLAudioUnitKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -56,6 +56,16 @@
 
 /* Begin PBXFileReference section */
 		AA1313572E2F903500B03938 /* QCSDKDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QCSDKDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA1313792E2F904500B03938 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AA13137A2E2F904500B03938 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA13137B2E2F904500B03938 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		AA13137D2E2F904500B03938 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
+		AA14CD5D2EE1965300426673 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		AA90871C2E50E7D0006703ED /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		AAC3CB442E49D7F900CDB083 /* QCSDKDemo.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QCSDKDemo.entitlements; sourceTree = "<group>"; };
+		AAC3CB752E5019E800CDB083 /* QCSDK.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QCSDK.framework; path = SDK/QCSDK.framework; sourceTree = "<group>"; };
+		AACF22A02F14D0260075FBDD /* JLLogHelper.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JLLogHelper.framework; path = SDK/JLLogHelper.framework; sourceTree = "<group>"; };
+		AACF22A12F14D0260075FBDD /* JLAudioUnitKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JLAudioUnitKit.framework; path = SDK/JLAudioUnitKit.framework; sourceTree = "<group>"; };
 		BB00000100000001AA000001 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
 		BB00000100000002AA000001 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
 		BB00000100000003AA000001 /* SceneDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SceneDelegate.h; sourceTree = "<group>"; };
@@ -93,16 +103,6 @@
 		BB00000100000023AA000001 /* TARSCommandChip.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TARSCommandChip.m; sourceTree = "<group>"; };
 		BB00000100000024AA000001 /* TARSPrimaryButton.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TARSPrimaryButton.h; sourceTree = "<group>"; };
 		BB00000100000025AA000001 /* TARSPrimaryButton.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TARSPrimaryButton.m; sourceTree = "<group>"; };
-		AA1313792E2F904500B03938 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		AA13137A2E2F904500B03938 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		AA13137B2E2F904500B03938 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
-		AA13137D2E2F904500B03938 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
-		AA14CD5D2EE1965300426673 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
-		AA90871C2E50E7D0006703ED /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
-		AAC3CB442E49D7F900CDB083 /* QCSDKDemo.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QCSDKDemo.entitlements; sourceTree = "<group>"; };
-		AAC3CB752E5019E800CDB083 /* QCSDK.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QCSDK.framework; path = SDK/QCSDK.framework; sourceTree = "<group>"; };
-		AACF22A02F14D0260075FBDD /* JLLogHelper.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JLLogHelper.framework; path = SDK/JLLogHelper.framework; sourceTree = "<group>"; };
-		AACF22A12F14D0260075FBDD /* JLAudioUnitKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JLAudioUnitKit.framework; path = SDK/JLAudioUnitKit.framework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -179,31 +179,6 @@
 			path = SmartGlasses;
 			sourceTree = "<group>";
 		};
-		BB00000300000005AA000001 /* Design */ = {
-			isa = PBXGroup;
-			children = (
-				BB00000100000019AA000001 /* TARSDesign.h */,
-			);
-			path = Design;
-			sourceTree = "<group>";
-		};
-		BB00000300000006AA000001 /* Components */ = {
-			isa = PBXGroup;
-			children = (
-				BB0000010000001AAA000001 /* TARSStatusDot.h */,
-				BB0000010000001BAA000001 /* TARSStatusDot.m */,
-				BB0000010000001CAA000001 /* TARSCard.h */,
-				BB0000010000001DAA000001 /* TARSCard.m */,
-				BB00000100000020AA000001 /* TARSHUDPanel.h */,
-				BB00000100000021AA000001 /* TARSHUDPanel.m */,
-				BB00000100000022AA000001 /* TARSCommandChip.h */,
-				BB00000100000023AA000001 /* TARSCommandChip.m */,
-				BB00000100000024AA000001 /* TARSPrimaryButton.h */,
-				BB00000100000025AA000001 /* TARSPrimaryButton.m */,
-			);
-			path = Components;
-			sourceTree = "<group>";
-		};
 		BB00000300000002AA000001 /* Models */ = {
 			isa = PBXGroup;
 			children = (
@@ -245,6 +220,31 @@
 				BB0000010000001FAA000001 /* OnboardingViewController.m */,
 			);
 			path = ViewControllers;
+			sourceTree = "<group>";
+		};
+		BB00000300000005AA000001 /* Design */ = {
+			isa = PBXGroup;
+			children = (
+				BB00000100000019AA000001 /* TARSDesign.h */,
+			);
+			path = Design;
+			sourceTree = "<group>";
+		};
+		BB00000300000006AA000001 /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000001AAA000001 /* TARSStatusDot.h */,
+				BB0000010000001BAA000001 /* TARSStatusDot.m */,
+				BB0000010000001CAA000001 /* TARSCard.h */,
+				BB0000010000001DAA000001 /* TARSCard.m */,
+				BB00000100000020AA000001 /* TARSHUDPanel.h */,
+				BB00000100000021AA000001 /* TARSHUDPanel.m */,
+				BB00000100000022AA000001 /* TARSCommandChip.h */,
+				BB00000100000023AA000001 /* TARSCommandChip.m */,
+				BB00000100000024AA000001 /* TARSPrimaryButton.h */,
+				BB00000100000025AA000001 /* TARSPrimaryButton.m */,
+			);
+			path = Components;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -365,22 +365,25 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = H424U49A85;
+				DEVELOPMENT_TEAM = ZW7R9YNQ3C;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)",
 					"$(PROJECT_DIR)/SDK",
 				);
+				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/SmartGlasses/**",
 					"$(SRCROOT)/SDK/**",
 				);
-				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = QCSDKDemo/Info.plist;
-				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "App needs to use your bluetooth device";
+				INFOPLIST_KEY_CFBundleDisplayName = TARS;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "ТАРС подключается к смарт-очкам по Bluetooth";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "App needs to use your bluetooth device";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "We need to scan the local network devices to provide functionality.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "ТАРС использует микрофон для распознавания голосовых команд";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "ТАРС слушает команду активации \"ТАРС\" для запуска ассистента";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -392,7 +395,7 @@
 				);
 				MARKETING_VERSION = 1.0.0;
 				OTHER_LDFLAGS = "-ObjC";
-				PRODUCT_BUNDLE_IDENTIFIER = com.qcwx.dev.QCSDKDemo;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tars.dev.smartglasses;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -408,22 +411,25 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = H424U49A85;
+				DEVELOPMENT_TEAM = ZW7R9YNQ3C;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)",
 					"$(PROJECT_DIR)/SDK",
 				);
+				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/SmartGlasses/**",
 					"$(SRCROOT)/SDK/**",
 				);
-				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = QCSDKDemo/Info.plist;
-				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "App needs to use your bluetooth device";
+				INFOPLIST_KEY_CFBundleDisplayName = TARS;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "ТАРС подключается к смарт-очкам по Bluetooth";
 				INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = "App needs to use your bluetooth device";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "We need to scan the local network devices to provide functionality.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "ТАРС использует микрофон для распознавания голосовых команд";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "ТАРС слушает команду активации \"ТАРС\" для запуска ассистента";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -435,7 +441,7 @@
 				);
 				MARKETING_VERSION = 1.0.0;
 				OTHER_LDFLAGS = "-ObjC";
-				PRODUCT_BUNDLE_IDENTIFIER = com.qcwx.dev.QCSDKDemo;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tars.dev.smartglasses;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = 1;

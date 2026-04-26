@@ -2,21 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleDisplayName</key>
-	<string>TARS</string>
-
-	<key>CFBundleName</key>
-	<string>TARS</string>
-
 	<key>GatewayBaseURL</key>
 	<string>https://api.tars-tech.ru</string>
-
-	<key>TARSDefaultLanguage</key>
-	<string>ru</string>
-
-	<key>TARSTranslateTo</key>
-	<string>ru</string>
-
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -24,29 +11,15 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
-
-	<key>NSMicrophoneUsageDescription</key>
-	<string>ТАРС использует микрофон для распознавания голосовых команд</string>
-
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>ТАРС слушает команду активации "ТАРС" для запуска ассистента</string>
-
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>ТАРС подключается к смарт-очкам по Bluetooth</string>
-
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
 		<string>_http._udp</string>
 	</array>
-
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>bluetooth-central</string>
-		<string>fetch</string>
-		<string>audio</string>
-	</array>
-
+	<key>TARSDefaultLanguage</key>
+	<string>ru</string>
+	<key>TARSTranslateTo</key>
+	<string>ru</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -64,5 +37,13 @@
 			</array>
 		</dict>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+		<string>audio</string>
+		<string>bluetooth-central</string>
+		<string>fetch</string>
+		<string>audio</string>
+	</array>
 </dict>
 </plist>

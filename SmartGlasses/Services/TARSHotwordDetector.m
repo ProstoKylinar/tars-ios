@@ -6,6 +6,7 @@
 #import "TARSHotwordDetector.h"
 #import <Speech/Speech.h>
 #import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
 
 static NSArray<NSString *> *kTARSKeywords;
 static NSArray<NSString *> *kCancelKeywords;
@@ -36,6 +37,8 @@ static NSArray<NSString *> *kCancelKeywords;
 @property (nonatomic, copy, nullable) NSString *latestQueryTranscript;
 @property (nonatomic, assign) BOOL queryHadSpeech;
 @property (nonatomic, assign) BOOL queryFinishing;
+@property (nonatomic, strong, nullable) AVAudioFormat *tapFormat;
+@property (nonatomic, assign) BOOL restartPending;
 
 @end
 
@@ -68,9 +71,12 @@ static NSArray<NSString *> *kCancelKeywords;
         if (!_speechRecognizer || !_speechRecognizer.isAvailable) {
             _speechRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"en-US"]];
         }
+
         _isListening = NO;
         _isEngineRunning = NO;
         _tapInstalled = NO;
+        _tapFormat = nil;
+        _restartPending = NO;
     }
     return self;
 }
@@ -112,6 +118,7 @@ static NSArray<NSString *> *kCancelKeywords;
 }
 
 - (void)stopListening {
+    self.restartPending = NO;
     [self _cancelQueryTimeout];
     [self _stopRecognitionTaskOnly];
 
@@ -120,33 +127,28 @@ static NSArray<NSString *> *kCancelKeywords;
             [self.audioEngine.inputNode removeTapOnBus:0];
             self.tapInstalled = NO;
         }
+
         if (self.audioEngine.isRunning) {
             [self.audioEngine stop];
         }
+
+        [self.audioEngine reset];
     }
 
     self.audioEngine = nil;
+    self.tapFormat = nil;
     self.activeQueryRecognizer = nil;
     self.isListening = NO;
     self.isEngineRunning = NO;
     self.isInCancelMode = NO;
     self.isInQueryMode = NO;
 
-    // НЕ деактивируем AVAudioSession — оставляем PlayAndRecord активной.
-    // Это критично для работы в background (заблокированный телефон):
-    // если деактивировать здесь, после TTS startListening не сможет сделать setActive:YES
-    // в background и упадёт с error 560557684 (cannotInterruptOthers).
-    // Tap снят выше → оранжевый mic-индикатор гаснет автоматически.
-    // Полная деактивация делается в teardownAudioSession при отключении очков.
-
     NSLog(@"[TARSHotword] Остановил прослушивание (сессия осталась активной)");
 }
 
-/// Полностью деактивирует AVAudioSession. Вызывается ТОЛЬКО при отключении очков
-/// (teardownSDK), не при обычном stopListening.
 - (void)teardownAudioSession {
     [self stopListening];
-    NSError *err;
+    NSError *err = nil;
     [[AVAudioSession sharedInstance] setActive:NO
                                    withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
                                          error:&err];
@@ -179,53 +181,55 @@ static NSArray<NSString *> *kCancelKeywords;
         return NO;
     }
 
-    NSError *error = nil;
-    AVAudioSession *session = [AVAudioSession sharedInstance];
+    if (self.restartPending) {
+        NSLog(@"[TARSHotword] Restart pending, skip early engine start");
+        return NO;
+    }
 
-    // AllowBluetooth = HFP mic через BT (НЕ нужен — iPhone mic используется, а не BT-mic очков).
-    // AllowBluetoothA2DP = вывод звука через BT A2DP (нужен — иначе беепы идут в динамик телефона,
-    // а не в очки, пока AVAudioEngine активен).
-    // DefaultToSpeaker = фоллбэк на динамик если BT недоступен.
-    [session setCategory:AVAudioSessionCategoryPlayAndRecord
-                   mode:AVAudioSessionModeDefault
-                options:AVAudioSessionCategoryOptionAllowBluetoothA2DP
-                       | AVAudioSessionCategoryOptionDefaultToSpeaker
-                  error:&error];
-    if (error) {
+    NSError *error = nil;
+
+    if (self.audioEngine) {
+        if (self.tapInstalled) {
+            [self.audioEngine.inputNode removeTapOnBus:0];
+            self.tapInstalled = NO;
+        }
+
+        if (self.audioEngine.isRunning) {
+            [self.audioEngine stop];
+        }
+
+        [self.audioEngine reset];
+        self.audioEngine = nil;
+        self.tapFormat = nil;
+    }
+
+    if (![self _configureSessionForHotword:&error]) {
         NSLog(@"[TARSHotword] Ошибка настройки AVAudioSession: %@", error.localizedDescription);
         return NO;
     }
 
-    error = nil;
-    [session setActive:YES error:&error];
-    if (error) {
-        NSLog(@"[TARSHotword] Ошибка активации AVAudioSession: %@", error.localizedDescription);
+    NSLog(@"[TARSHotword] currentRoute before engine start: %@", [AVAudioSession sharedInstance].currentRoute);
+
+    self.audioEngine = [[AVAudioEngine alloc] init];
+    if (!self.audioEngine) {
+        NSLog(@"[TARSHotword] Не удалось создать AVAudioEngine");
         return NO;
     }
 
-    if (!self.audioEngine) {
-        self.audioEngine = [[AVAudioEngine alloc] init];
-    }
+    [self _installTap];
+    self.tapInstalled = YES;
 
-    if (!self.tapInstalled) {
-        [self _installTap];
-        self.tapInstalled = YES;
-    }
-
-    if (!self.audioEngine.isRunning) {
-        [self.audioEngine prepare];
-        error = nil;
-        [self.audioEngine startAndReturnError:&error];
-        if (error) {
-            NSLog(@"[TARSHotword] Ошибка запуска AVAudioEngine: %@", error.localizedDescription);
-            if (self.tapInstalled) {
-                [self.audioEngine.inputNode removeTapOnBus:0];
-                self.tapInstalled = NO;
-            }
-            self.audioEngine = nil;
-            self.isEngineRunning = NO;
-            return NO;
-        }
+    [self.audioEngine prepare];
+    error = nil;
+    [self.audioEngine startAndReturnError:&error];
+    if (error) {
+        NSLog(@"[TARSHotword] Ошибка запуска AVAudioEngine: %@", error.localizedDescription);
+        [self.audioEngine.inputNode removeTapOnBus:0];
+        self.tapInstalled = NO;
+        [self.audioEngine reset];
+        self.audioEngine = nil;
+        self.tapFormat = nil;
+        return NO;
     }
 
     self.isEngineRunning = YES;
@@ -235,24 +239,34 @@ static NSArray<NSString *> *kCancelKeywords;
 - (void)_installTap {
     __weak typeof(self) weakSelf = self;
 
-    [self.audioEngine.inputNode installTapOnBus:0
-                                     bufferSize:2048
-                                         format:nil
-                                          block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-        __strong typeof(weakSelf) s = weakSelf;
-        if (!s) return;
-        if (!s.recognitionRequest) return;
+    AVAudioFormat *inputFormat = [self.audioEngine.inputNode inputFormatForBus:0];
+    if (!inputFormat || inputFormat.sampleRate <= 0.0 || inputFormat.channelCount == 0) {
+        NSLog(@"[TARSHotword] Не удалось получить валидный input format");
+        return;
+    }
 
-        if (s.isInQueryMode) {
-            s.queryTapBufferCount++;
-            if (s.queryTapBufferCount == 1 || s.queryTapBufferCount == 10) {
-                NSLog(@"[TARSHotword] Tap→request буфер #%ld (query, frames=%u)",
-                      (long)s.queryTapBufferCount,
-                      buffer.frameLength);
-            }
+    self.tapFormat = inputFormat;
+    [self.audioEngine.inputNode removeTapOnBus:0];
+
+    NSLog(@"[TARSHotword] installTap format: %@", inputFormat);
+
+    [self.audioEngine.inputNode installTapOnBus:0
+                                     bufferSize:1024
+                                         format:inputFormat
+                                          block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !self.recognitionRequest) return;
+        if (!buffer || buffer.frameLength == 0) return;
+
+        self.queryTapBufferCount++;
+
+        if (self.isInQueryMode && (self.queryTapBufferCount == 1 || self.queryTapBufferCount % 10 == 0)) {
+            NSLog(@"[TARSHotword] Tap→request буфер #%ld (query, frames=%u)",
+                  (long)self.queryTapBufferCount,
+                  (unsigned int)buffer.frameLength);
         }
 
-        [s.recognitionRequest appendAudioPCMBuffer:buffer];
+        [self.recognitionRequest appendAudioPCMBuffer:buffer];
     }];
 }
 
@@ -324,8 +338,7 @@ static NSArray<NSString *> *kCancelKeywords;
         if (!self || self.taskGeneration != generation) return;
 
         if (taskError) {
-            NSLog(@"[TARSHotword] Ошибка распознавания (gen %ld): %@",
-                  (long)generation, taskError.localizedDescription);
+            NSLog(@"[TARSHotword] Ошибка распознавания (gen %ld): %@", (long)generation, taskError.localizedDescription);
 
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!self || self.taskGeneration != generation) return;
@@ -363,9 +376,8 @@ static NSArray<NSString *> *kCancelKeywords;
                 self.latestQueryTranscript = transcript;
                 [self _cancelQueryTimeout];
                 [self _scheduleQueryTimeout];
+                [self checkTranscriptForCancelWord:lower];
             }
-
-            [self checkTranscriptForCancelWord:lower];
         } else {
             [self checkTranscript:lower];
         }
@@ -496,7 +508,6 @@ static NSArray<NSString *> *kCancelKeywords;
         dispatch_block_cancel(self.queryTimeoutBlock);
         self.queryTimeoutBlock = nil;
     }
-
     if (self.queryFinalizeBlock) {
         dispatch_block_cancel(self.queryFinalizeBlock);
         self.queryFinalizeBlock = nil;
@@ -559,6 +570,90 @@ static NSArray<NSString *> *kCancelKeywords;
             return;
         }
     }
+}
+
+#pragma mark - App lifecycle
+
+- (void)appDidEnterBackground {
+    NSLog(@"[TARSHotword] App entered background");
+}
+
+- (void)appWillEnterForeground {
+    NSLog(@"[TARSHotword] App will enter foreground");
+    if (self.isListening) {
+        [self restartListeningAfterSpeech];
+    }
+}
+
+#pragma mark - Restart after TTS
+
+- (void)restartListeningAfterSpeech {
+    NSLog(@"[TARSHotword] Restart after speech");
+    [self _cancelQueryTimeout];
+    [self _stopRecognitionTaskOnly];
+
+    self.restartPending = YES;
+
+    if (self.audioEngine) {
+        if (self.tapInstalled) {
+            [self.audioEngine.inputNode removeTapOnBus:0];
+            self.tapInstalled = NO;
+        }
+
+        if (self.audioEngine.isRunning) {
+            [self.audioEngine stop];
+        }
+
+        [self.audioEngine reset];
+    }
+
+    self.audioEngine = nil;
+    self.tapFormat = nil;
+    self.activeQueryRecognizer = nil;
+    self.isEngineRunning = NO;
+    self.isListening = NO;
+    self.isInCancelMode = NO;
+    self.isInQueryMode = NO;
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!self.restartPending) return;
+        self.restartPending = NO;
+        [self startListening];
+    });
+}
+
+#pragma mark - Session
+
+- (BOOL)_configureSessionForHotword:(NSError **)error {
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+
+    [session setCategory:AVAudioSessionCategoryPlayAndRecord
+                    mode:AVAudioSessionModeMeasurement
+                 options:AVAudioSessionCategoryOptionAllowBluetooth
+                       | AVAudioSessionCategoryOptionAllowBluetoothA2DP
+                       | AVAudioSessionCategoryOptionMixWithOthers
+                       | AVAudioSessionCategoryOptionDuckOthers
+                   error:error];
+    if (*error) return NO;
+
+    AVAudioSessionPortDescription *builtInMic = nil;
+    for (AVAudioSessionPortDescription *input in session.availableInputs) {
+        if ([input.portType isEqualToString:AVAudioSessionPortBuiltInMic]) {
+            builtInMic = input;
+            break;
+        }
+    }
+
+    if (builtInMic) {
+        [session setPreferredInput:builtInMic error:error];
+        if (*error) return NO;
+    }
+
+    [session setActive:YES error:error];
+    if (*error) return NO;
+
+    return YES;
 }
 
 @end

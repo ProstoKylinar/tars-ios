@@ -1,36 +1,21 @@
-//
-//  TTSService.m
-//  SmartGlasses
-//
-//  Реализация TTS через AVSpeechSynthesizer.
-//  Аудио маршрутизируется на активный аудиовыход:
-//  если очки подключены как BT-устройство — звук идёт туда.
-//
-
 #import "TTSService.h"
 #import <AVFoundation/AVFoundation.h>
-#import <QCSDK/QCSDKCmdCreator.h>
-#import <QCSDK/QCDFU_Utils.h>
 #import <AudioToolbox/AudioToolbox.h>
 
-@interface TTSService () <AVSpeechSynthesizerDelegate>
-
+@interface TTSService ()
 @property (nonatomic, strong) AVSpeechSynthesizer *synthesizer;
 @property (nonatomic, assign) BOOL isSpeaking;
-
 @end
 
 @implementation TTSService
 
-#pragma mark - Инициализация
-
 + (instancetype)shared {
-    static TTSService *_instance = nil;
+    static TTSService *instance = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        _instance = [[TTSService alloc] init];
+        instance = [[TTSService alloc] init];
     });
-    return _instance;
+    return instance;
 }
 
 - (instancetype)init {
@@ -45,24 +30,37 @@
     return self;
 }
 
-#pragma mark - Публичные методы
-
 - (void)speakText:(NSString *)text {
-    if (!text || text.length == 0) return;
+    if (text.length == 0) return;
 
-    // Если уже что-то говорим — останавливаем
     if (self.synthesizer.isSpeaking) {
         [self.synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
     }
 
-    // Останавливаем встроенный таймер "AI думает" чтобы очки не сыграли свой
-    // звук "конец думания" посреди нашего TTS через A2DP. ThinkingStop беззвучен.
-    // QGAISpeakModeStart НЕ используем — он включает встроенный AI-голос очков
-    // и проигрывает свой звуковой эффект, который накладывается на наше TTS.
-    [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStop finished:^(BOOL __unused s, NSError * __unused _e){}];
+    NSError *error = nil;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+
+    [session setCategory:AVAudioSessionCategoryPlayAndRecord
+                    mode:AVAudioSessionModeDefault
+                 options:AVAudioSessionCategoryOptionAllowBluetooth
+                       | AVAudioSessionCategoryOptionAllowBluetoothA2DP
+                       | AVAudioSessionCategoryOptionMixWithOthers
+                       | AVAudioSessionCategoryOptionDuckOthers
+                   error:&error];
+    if (error) {
+        NSLog(@"[TTSService] setCategory error: %@", error.localizedDescription);
+    }
+
+    error = nil;
+    [session setActive:YES error:&error];
+    if (error) {
+        NSLog(@"[TTSService] setActive error: %@", error.localizedDescription);
+    }
+
+    NSLog(@"[TTSService] route before speak: %@", session.currentRoute);
 
     AVSpeechUtterance *utterance = [[AVSpeechUtterance alloc] initWithString:text];
-    utterance.voice = [self _bestVoiceForLanguage:self.language];
+    utterance.voice = [self bestVoiceForLanguage:self.language];
     utterance.rate = self.rate;
     utterance.pitchMultiplier = 1.0f;
     utterance.postUtteranceDelay = 0.1f;
@@ -77,7 +75,6 @@
     if (self.synthesizer.isSpeaking) {
         [self.synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
     }
-    // QGAISpeakModeStop не вызываем — мы и не входили в режим Start.
     self.isSpeaking = NO;
 }
 
@@ -90,12 +87,10 @@
 }
 
 - (void)playReadyBeep {
-    // 1057 — "Tink": короткий, ясный сигнал "можно говорить"
     AudioServicesPlaySystemSound(1057);
 }
 
 - (void)playSubmittedBeep {
-    // 1054 — "Tock": глуше, чем Tink — сигнал "записал, отправляю"
     AudioServicesPlaySystemSound(1054);
 }
 
@@ -103,39 +98,43 @@
     [self playReadyBeep];
 }
 
-#pragma mark - Выбор голоса
+- (AVSpeechSynthesisVoice *)bestVoiceForLanguage:(NSString *)lang {
+    if (lang.length < 2) {
+        return [AVSpeechSynthesisVoice voiceWithLanguage:@"ru-RU"];
+    }
 
-/// Возвращает лучший голос для языка: Premium > Enhanced > Default.
-/// Apple предоставляет улучшенные голоса (загружаются в Settings → Accessibility → Spoken Content).
-- (AVSpeechSynthesisVoice *)_bestVoiceForLanguage:(NSString *)lang {
-    NSArray<AVSpeechSynthesisVoice *> *voices = [AVSpeechSynthesisVoice speechVoices];
-    AVSpeechSynthesisVoice *premium  = nil;
+    NSArray *voices = [AVSpeechSynthesisVoice speechVoices];
+    AVSpeechSynthesisVoice *premium = nil;
     AVSpeechSynthesisVoice *enhanced = nil;
     AVSpeechSynthesisVoice *defaultVoice = nil;
 
+    NSString *prefix = [lang substringToIndex:2];
+
     for (AVSpeechSynthesisVoice *v in voices) {
-        if (![v.language hasPrefix:[lang substringToIndex:MIN(2, lang.length)]]) continue;
+        if (![v.language hasPrefix:prefix]) continue;
+
         if (@available(iOS 16.0, *)) {
-            if (v.quality == AVSpeechSynthesisVoiceQualityPremium && !premium)   premium  = v;
+            if (v.quality == AVSpeechSynthesisVoiceQualityPremium && !premium) premium = v;
+            if (v.quality == AVSpeechSynthesisVoiceQualityEnhanced && !enhanced) enhanced = v;
+            if (v.quality == AVSpeechSynthesisVoiceQualityDefault && !defaultVoice) defaultVoice = v;
+        } else {
+            if (!defaultVoice) defaultVoice = v;
         }
-        if (v.quality == AVSpeechSynthesisVoiceQualityEnhanced && !enhanced) enhanced = v;
-        if (v.quality == AVSpeechSynthesisVoiceQualityDefault  && !defaultVoice) defaultVoice = v;
     }
+
     AVSpeechSynthesisVoice *best = premium ?: (enhanced ?: defaultVoice);
-    if (!best) best = [AVSpeechSynthesisVoice voiceWithLanguage:lang];
-    return best;
+    return best ?: [AVSpeechSynthesisVoice voiceWithLanguage:lang];
 }
 
 #pragma mark - AVSpeechSynthesizerDelegate
 
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer
-  didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
+ didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
     self.isSpeaking = NO;
 
-    // QGAISpeakModeStop не вызываем — мы не входили в режим Start.
     NSLog(@"[TTSService] Воспроизведение завершено");
 
-    if (self.delegate && [self.delegate respondsToSelector:@selector(ttsServiceDidFinishSpeaking)]) {
+    if ([self.delegate respondsToSelector:@selector(ttsServiceDidFinishSpeaking)]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self.delegate ttsServiceDidFinishSpeaking];
         });
@@ -143,12 +142,12 @@
 }
 
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer
-   didCancelSpeechUtterance:(AVSpeechUtterance *)utterance {
+didCancelSpeechUtterance:(AVSpeechUtterance *)utterance {
     self.isSpeaking = NO;
 
     NSLog(@"[TTSService] Воспроизведение прервано");
 
-    if (self.delegate && [self.delegate respondsToSelector:@selector(ttsServiceDidStopSpeaking)]) {
+    if ([self.delegate respondsToSelector:@selector(ttsServiceDidStopSpeaking)]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self.delegate ttsServiceDidStopSpeaking];
         });

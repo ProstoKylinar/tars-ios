@@ -63,6 +63,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// (teardownSDK). После этого startListening нужно будет активировать сессию заново.
 - (void)teardownAudioSession;
 
+- (void)appDidEnterBackground;
+- (void)appWillEnterForeground;
+- (void)restartListeningAfterSpeech;
 @end
 
 NS_ASSUME_NONNULL_END
