@@ -49,6 +49,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// Возобновить воспроизведение
 - (void)continueSpeaking;
 
+/// Бип "можно говорить" — короткий Tink перед стартом записи запроса
+- (void)playReadyBeep;
+
+/// Бип "запрос отправлен" — короткий Tock после фиксации речи и отправки на сервер
+- (void)playSubmittedBeep;
+
+/// Совместимость со старым кодом — то же что playReadyBeep
 - (void)playBeep;
 
 @end

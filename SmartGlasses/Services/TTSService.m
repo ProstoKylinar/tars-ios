@@ -89,8 +89,18 @@
     [self.synthesizer continueSpeaking];
 }
 
-- (void)playBeep {
+- (void)playReadyBeep {
+    // 1057 — "Tink": короткий, ясный сигнал "можно говорить"
     AudioServicesPlaySystemSound(1057);
+}
+
+- (void)playSubmittedBeep {
+    // 1054 — "Tock": глуше, чем Tink — сигнал "записал, отправляю"
+    AudioServicesPlaySystemSound(1054);
+}
+
+- (void)playBeep {
+    [self playReadyBeep];
 }
 
 #pragma mark - Выбор голоса

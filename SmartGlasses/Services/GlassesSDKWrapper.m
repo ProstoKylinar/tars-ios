@@ -256,6 +256,15 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         });
     }
 
+    [self _beepReadyAndStartQuery];
+}
+
+/// Бип "можно говорить" + старт записи запроса. Вызывается из всех точек где
+/// открывается голосовой ввод (hotword, SingleTap, LongPress, чипы, Vision general).
+/// Бип ОБЯЗАТЕЛЕН — без него юзер не знает когда mic реально начал писать
+/// (между нажатием/хотвордом и стартом recognizer есть ~100-300мс задержка).
+- (void)_beepReadyAndStartQuery {
+    [[TTSService shared] playReadyBeep];
     [[TARSHotwordDetector shared] startListeningForQuery];
 }
 
@@ -285,7 +294,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         if (self.visionMode == GlassesVisionModeGeneral) {
             self.isWaitingForVisionQuestion = YES;
             self.isBusy = YES;
-            [[TARSHotwordDetector shared] startListeningForQuery];
+            [self _beepReadyAndStartQuery];
         } else {
             self.isWaitingForVisionQuestion = NO;
             self.pendingVisionQuestion = @"";
@@ -394,7 +403,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
                 // Параллельно с фото: записываем голосовой вопрос
                 self.isWaitingForVisionQuestion = YES;
                 self.isBusy = YES;
-                [[TARSHotwordDetector shared] startListeningForQuery];
+                [self _beepReadyAndStartQuery];
             } else {
                 self.isWaitingForVisionQuestion = NO;
                 self.pendingVisionQuestion = @""; // blind mode: вопроса нет
@@ -575,6 +584,7 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     if (!self.isBusy) self.isBusy = YES;
     [[TARSHotwordDetector shared] stopListening];
     [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:^(BOOL __unused s, NSError * __unused _e){}];
+    [[TTSService shared] playSubmittedBeep];  // "фото и/или вопрос отправлены"
 
     if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidStartProcessing)]) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -731,15 +741,18 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         return;
     }
 
-    // Голосовая команда «сделай фото» — запускаем камеру вместо отправки в LLM.
-    // _triggerPhotoViaVoiceCommand сам вызывает stopListening + бип в правильном порядке.
+    // Голосовая команда «сделай фото [и скажи ...]» — извлекаем опциональный вопрос
+    // и запускаем камеру. Если есть вопрос — будет general-режим с этим вопросом.
     if ([self _isPhotoVoiceCommand:trimmed]) {
-        NSLog(@"[GlassesSDKWrapper] Голосовая фото-команда: '%@'", trimmed);
-        [self _triggerPhotoViaVoiceCommand];
+        NSString *photoQuestion = [self _extractPhotoCommandQuestion:trimmed];
+        NSLog(@"[GlassesSDKWrapper] Голосовая фото-команда: '%@' (вопрос: %@)",
+              trimmed, photoQuestion ?: @"нет");
+        [self _triggerPhotoViaVoiceCommandWithQuestion:photoQuestion];
         return;
     }
 
     [[TARSHotwordDetector shared] stopListening];
+    [[TTSService shared] playSubmittedBeep];  // "записал, отправляю"
 
     switch (self.currentMode) {
         case TARSRequestModeTranslate: {
@@ -854,31 +867,96 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 }
 
 
-/// Возвращает YES если текст содержит команду сделать фото
-- (BOOL)_isPhotoVoiceCommand:(NSString *)text {
+/// Возвращает массив фото-ключей (упорядочен от длинных к коротким — длинные ищем первыми
+/// чтобы "сделай фото" выигрывало у одиночного "сними").
++ (NSArray<NSString *> *)_photoKeywords {
     static NSArray<NSString *> *keywords;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         keywords = @[
             @"сделай фото", @"сделай снимок",
-            @"сфотографируй", @"сфоткай",
-            @"сними",          // «сними это», «сними меня»
             @"сделать фото", @"сделать снимок",
+            @"сфотографируй", @"сфоткай",
+            @"сними",
         ];
     });
+    return keywords;
+}
+
+/// YES если текст начинается с команды сделать фото
+- (BOOL)_isPhotoVoiceCommand:(NSString *)text {
     NSString *lower = [text lowercaseString];
-    for (NSString *kw in keywords) {
+    for (NSString *kw in [GlassesSDKWrapper _photoKeywords]) {
         if ([lower containsString:kw]) return YES;
     }
     return NO;
 }
 
-/// Обрабатывает голосовую фото-команду — запускает камеру очков в blind-режиме
-- (void)_triggerPhotoViaVoiceCommand {
+/// Извлекает голосовой вопрос ПОСЛЕ фото-команды.
+/// "сделай фото и скажи как пройти к метро" → "как пройти к метро"
+/// "сделай фото"                              → nil
+/// Возвращает nil если после команды нет осмысленного вопроса.
+- (NSString * _Nullable)_extractPhotoCommandQuestion:(NSString *)text {
+    NSString *lower = [text lowercaseString];
+    NSRange found = (NSRange){NSNotFound, 0};
+
+    for (NSString *kw in [GlassesSDKWrapper _photoKeywords]) {
+        NSRange r = [lower rangeOfString:kw];
+        if (r.location != NSNotFound) { found = r; break; }
+    }
+    if (found.location == NSNotFound) return nil;
+
+    NSUInteger after = found.location + found.length;
+    if (after >= lower.length) return nil;
+
+    NSCharacterSet *trim = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSString *rest = [[lower substringFromIndex:after] stringByTrimmingCharactersInSet:trim];
+
+    // Срезаем переходные слова и вспомогательные глаголы — оставляем суть вопроса.
+    static NSArray<NSString *> *fillers;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fillers = @[
+            @"и потом", @"а потом", @"и затем", @"а затем",
+            @"потом", @"затем", @"и", @"а",
+            @"скажи мне", @"расскажи мне", @"ответь мне",
+            @"скажи", @"расскажи", @"опиши", @"ответь", @"определи",
+        ];
+    });
+
+    BOOL changed = YES;
+    while (changed) {
+        changed = NO;
+        for (NSString *f in fillers) {
+            NSString *prefix = [f stringByAppendingString:@" "];
+            if ([rest hasPrefix:prefix]) {
+                rest = [[rest substringFromIndex:prefix.length] stringByTrimmingCharactersInSet:trim];
+                changed = YES;
+                break;
+            }
+        }
+    }
+
+    if (rest.length < 4) return nil;  // слишком коротко чтобы быть реальным вопросом
+    return rest;
+}
+
+/// Обрабатывает голосовую фото-команду.
+/// Если в команде есть осмысленный вопрос ("...и скажи как пройти к метро") —
+/// переключаемся в general-режим с этим вопросом.
+/// Иначе — blind (или general если у юзера такая настройка) без вопроса.
+- (void)_triggerPhotoViaVoiceCommandWithQuestion:(NSString * _Nullable)question {
     [[TARSHotwordDetector shared] stopListening];
 
-    self.pendingVisionMode = @"blind";
-    self.pendingVisionQuestion = @""; // blind mode: вопроса нет
+    if (question.length > 0) {
+        // Юзер задал конкретный вопрос — отвечаем именно на него (general + question)
+        self.pendingVisionMode = @"general";
+        self.pendingVisionQuestion = question;
+    } else {
+        // Без вопроса — уважаем настройку юзера (blind для слабовидящих, general для остальных)
+        self.pendingVisionMode = (self.visionMode == GlassesVisionModeGeneral) ? @"general" : @"blind";
+        self.pendingVisionQuestion = @"";
+    }
     self.isWaitingForVisionQuestion = NO;
     [self.imageBuffer setLength:0];
 
@@ -891,12 +969,20 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         });
     }
 
+    NSLog(@"[GlassesSDKWrapper] Голосовое фото: mode=%@ question=%@",
+          self.pendingVisionMode, question ?: @"(нет)");
+
     [QCSDKCmdCreator takeAIImageWithSharpnessLevel:QGAIImageSharpnessLevel3
                                            success:^{ NSLog(@"[GlassesSDKWrapper] Голосовое фото: камера запущена"); }
                                               fail:^(NSInteger code) {
         NSLog(@"[GlassesSDKWrapper] Голосовое фото: ошибка камеры %ld", (long)code);
         [self cancelCurrentOperation];
     }];
+}
+
+/// Обратная совместимость — без вопроса
+- (void)_triggerPhotoViaVoiceCommand {
+    [self _triggerPhotoViaVoiceCommandWithQuestion:nil];
 }
 
 - (void)_cancelPendingVoiceActivation {
