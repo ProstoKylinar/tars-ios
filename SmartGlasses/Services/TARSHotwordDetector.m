@@ -258,6 +258,15 @@ static NSArray<NSString *> *kCancelKeywords;
             // НЕ уничтожаем engine при ошибке — попробуем ещё раз позже из foreground.
             return NO;
         }
+        // engine.start может внутренне пересобрать audio-граф — старые connections
+        // от tonePlayerNode к mixer теряются (краш "player started when in a disconnected state"
+        // при .play). Принудительно пересоздаём player после каждого engine.start.
+        if (self.tonePlayerNode) {
+            @try { [self.audioEngine detachNode:self.tonePlayerNode]; } @catch (NSException *e) {}
+            self.tonePlayerNode = nil;
+            self.readyToneBuffer = nil;
+            self.submittedToneBuffer = nil;
+        }
     }
 
     [self _attachToneGenerator];
@@ -273,32 +282,40 @@ static NSArray<NSString *> *kCancelKeywords;
 /// Тоны идут через mainMixer → outputNode → A2DP роут (тот же путь что TTS),
 /// поэтому всегда слышны в очках, а не в наушном динамике iPhone.
 - (void)_attachToneGenerator {
-    if (!self.audioEngine || !self.audioEngine.isRunning) return;
-    if (self.tonePlayerNode && self.tonePlayerNode.engine == self.audioEngine) return;
+    if (!self.audioEngine) return;
 
-    AVAudioMixerNode *mixer = self.audioEngine.mainMixerNode;
-    if (!mixer) {
-        NSLog(@"[TARSHotword] mainMixerNode недоступен — тоны выключены");
-        return;
+    // Если player был привязан к старому (уничтоженному) engine — обнуляем,
+    // иначе .play на orphan-player крашит "player started when in a disconnected state".
+    if (self.tonePlayerNode && self.tonePlayerNode.engine != self.audioEngine) {
+        self.tonePlayerNode = nil;
+        self.readyToneBuffer = nil;
+        self.submittedToneBuffer = nil;
     }
+    if (self.tonePlayerNode) return;  // уже подключено к текущему engine
 
-    AVAudioFormat *fmt = [mixer outputFormatForBus:0];
-    if (!fmt || fmt.sampleRate <= 0 || fmt.channelCount == 0) {
-        fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:1];
+    @try {
+        // Стандартный формат — mainMixer сам ресемплирует под hardware (48kHz/A2DP/...).
+        // Запрашивать formatForBus у mixer на свежем engine ненадёжно — даёт мусор.
+        AVAudioFormat *fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:1];
+        self.toneFormat = fmt;
+
+        AVAudioPlayerNode *node = [[AVAudioPlayerNode alloc] init];
+        [self.audioEngine attachNode:node];
+        [self.audioEngine connect:node to:self.audioEngine.mainMixerNode format:fmt];
+
+        self.tonePlayerNode      = node;
+        self.readyToneBuffer     = [self _toneBufferFreq:880.0  duration:0.10 format:fmt]; // A5, 100мс
+        self.submittedToneBuffer = [self _toneBufferFreq:587.33 duration:0.12 format:fmt]; // D5, 120мс
+
+        // .play НЕ вызываем здесь — engine может быть ещё не полностью готов.
+        // Player запускается лениво при первом scheduleBuffer в _scheduleTone.
+        NSLog(@"[TARSHotword] Тоны подключены к engine (format=%@)", fmt);
+    } @catch (NSException *e) {
+        NSLog(@"[TARSHotword] Ошибка подключения тонов: %@", e);
+        self.tonePlayerNode = nil;
+        self.readyToneBuffer = nil;
+        self.submittedToneBuffer = nil;
     }
-    self.toneFormat = fmt;
-
-    self.tonePlayerNode = [[AVAudioPlayerNode alloc] init];
-    [self.audioEngine attachNode:self.tonePlayerNode];
-    [self.audioEngine connect:self.tonePlayerNode to:mixer format:fmt];
-
-    self.readyToneBuffer     = [self _toneBufferFreq:880.0 duration:0.10 format:fmt];  // A5, 100мс
-    self.submittedToneBuffer = [self _toneBufferFreq:587.33 duration:0.12 format:fmt]; // D5, 120мс
-
-    if (!self.tonePlayerNode.isPlaying) {
-        [self.tonePlayerNode play];
-    }
-    NSLog(@"[TARSHotword] Тоны подключены к engine (format=%@)", fmt);
 }
 
 /// Генерирует короткий синусоидальный тон с attack/release фейдом
@@ -340,23 +357,38 @@ static NSArray<NSString *> *kCancelKeywords;
 }
 
 - (void)_scheduleTone:(AVAudioPCMBuffer *)buf label:(NSString *)label {
+    if (!buf) return;
     if (!self.audioEngine || !self.audioEngine.isRunning) {
         NSLog(@"[TARSHotword] Тон '%@': engine не работает — пропуск", label);
         return;
     }
-    // Пытаемся подключить если ещё не подключено (например при первом вызове до полной инициализации).
+    // Пере-подключение если orphan / отсутствует
     [self _attachToneGenerator];
-    if (!self.tonePlayerNode || !buf) {
-        NSLog(@"[TARSHotword] Тон '%@': player/буфер недоступен", label);
+    AVAudioPlayerNode *player = self.tonePlayerNode;
+    if (!player) {
+        NSLog(@"[TARSHotword] Тон '%@': player недоступен", label);
         return;
     }
-    if (!self.tonePlayerNode.isPlaying) {
-        [self.tonePlayerNode play];
+    // Доп. защита: если player каким-то образом отвязался от engine между attach и play
+    if (player.engine != self.audioEngine) {
+        NSLog(@"[TARSHotword] Тон '%@': player engine mismatch — пропуск", label);
+        self.tonePlayerNode = nil;
+        return;
     }
-    [self.tonePlayerNode scheduleBuffer:buf
-                                  atTime:nil
-                                 options:AVAudioPlayerNodeBufferInterrupts
-                       completionHandler:nil];
+
+    @try {
+        if (!player.isPlaying) {
+            [player play];
+        }
+        [player scheduleBuffer:buf
+                         atTime:nil
+                        options:AVAudioPlayerNodeBufferInterrupts
+              completionHandler:nil];
+    } @catch (NSException *e) {
+        // "player started when in a disconnected state" и подобные — не крашим app.
+        NSLog(@"[TARSHotword] Тон '%@': исключение от AVAudioPlayerNode: %@", label, e.reason);
+        self.tonePlayerNode = nil;
+    }
 }
 
 - (void)_installTap {

@@ -292,12 +292,32 @@ didFailToConnectPeripheral:(CBPeripheral *)peripheral
 }
 
 - (void)centralManager:(CBCentralManager *)central willRestoreState:(NSDictionary *)dict {
-    // Восстановление состояния после фонового режима
-    NSArray *peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey];
+    // Восстановление состояния после kill/relaunch.
+    // iOS отдаёт сюда периферии которые БЫЛИ подключены или подключались.
+    NSArray<CBPeripheral *> *peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey];
     NSLog(@"[TARSBluetoothManager] Восстановление состояния BT, устройств: %lu", (unsigned long)peripherals.count);
 
-    if (peripherals.count > 0) {
-        self.connectedPeripheral = peripherals.firstObject;
+    if (peripherals.count == 0) return;
+
+    CBPeripheral *p = peripherals.firstObject;
+    self.connectedPeripheral = p;
+
+    // Если устройство УЖЕ подключено на BLE-уровне (типичный кейс kill+relaunch
+    // когда очки оставались в коннекте) — didConnectPeripheral сам не сработает,
+    // надо вручную вызвать нашу логику регистрации в QCSDK.
+    if (p.state == CBPeripheralStateConnected) {
+        NSLog(@"[TARSBluetoothManager] Восстановленное устройство УЖЕ подключено — регистрируем в SDK");
+        // Вызываем тот же код, что и обычный didConnectPeripheral — он зарегистрирует в QCSDK,
+        // выставит state=Connected и пнёт делегата (запустится setupSDK → hotword и т.д.)
+        [self centralManager:central didConnectPeripheral:p];
+    } else {
+        // На всякий случай инициируем переподключение — система сама добьётся коннекта
+        // если устройство в радиусе.
+        NSLog(@"[TARSBluetoothManager] Восстановленное устройство не подключено (state=%ld) — инициируем connect",
+              (long)p.state);
+        self.connectionState = BluetoothConnectionStateConnecting;
+        NSDictionary *opts = @{CBConnectPeripheralOptionNotifyOnDisconnectionKey: @YES};
+        [self.centralManager connectPeripheral:p options:opts];
     }
 }
 
