@@ -23,6 +23,9 @@
 		BB00000200000019AA000001 /* TARSStatusDot.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000001BAA000001 /* TARSStatusDot.m */; };
 		BB0000020000001AAA000001 /* TARSCard.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000001DAA000001 /* TARSCard.m */; };
 		BB0000020000001BAA000001 /* OnboardingViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000001FAA000001 /* OnboardingViewController.m */; };
+		BB00000200000020AA000001 /* TARSHUDPanel.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000021AA000001 /* TARSHUDPanel.m */; };
+		BB00000200000021AA000001 /* TARSCommandChip.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000023AA000001 /* TARSCommandChip.m */; };
+		BB00000200000022AA000001 /* TARSPrimaryButton.m in Sources */ = {isa = PBXBuildFile; fileRef = BB00000100000025AA000001 /* TARSPrimaryButton.m */; };
 		AA1313892E2F904500B03938 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA1313792E2F904500B03938 /* Assets.xcassets */; };
 		AA13138B2E2F904500B03938 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA13137C2E2F904500B03938 /* LaunchScreen.storyboard */; };
 		AA14CD5E2EE1965300426673 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA14CD5D2EE1965300426673 /* Foundation.framework */; };
@@ -84,6 +87,12 @@
 		BB0000010000001DAA000001 /* TARSCard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TARSCard.m; sourceTree = "<group>"; };
 		BB0000010000001EAA000001 /* OnboardingViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OnboardingViewController.h; sourceTree = "<group>"; };
 		BB0000010000001FAA000001 /* OnboardingViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = OnboardingViewController.m; sourceTree = "<group>"; };
+		BB00000100000020AA000001 /* TARSHUDPanel.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TARSHUDPanel.h; sourceTree = "<group>"; };
+		BB00000100000021AA000001 /* TARSHUDPanel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TARSHUDPanel.m; sourceTree = "<group>"; };
+		BB00000100000022AA000001 /* TARSCommandChip.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TARSCommandChip.h; sourceTree = "<group>"; };
+		BB00000100000023AA000001 /* TARSCommandChip.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TARSCommandChip.m; sourceTree = "<group>"; };
+		BB00000100000024AA000001 /* TARSPrimaryButton.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TARSPrimaryButton.h; sourceTree = "<group>"; };
+		BB00000100000025AA000001 /* TARSPrimaryButton.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TARSPrimaryButton.m; sourceTree = "<group>"; };
 		AA1313792E2F904500B03938 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA13137A2E2F904500B03938 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA13137B2E2F904500B03938 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -185,6 +194,12 @@
 				BB0000010000001BAA000001 /* TARSStatusDot.m */,
 				BB0000010000001CAA000001 /* TARSCard.h */,
 				BB0000010000001DAA000001 /* TARSCard.m */,
+				BB00000100000020AA000001 /* TARSHUDPanel.h */,
+				BB00000100000021AA000001 /* TARSHUDPanel.m */,
+				BB00000100000022AA000001 /* TARSCommandChip.h */,
+				BB00000100000023AA000001 /* TARSCommandChip.m */,
+				BB00000100000024AA000001 /* TARSPrimaryButton.h */,
+				BB00000100000025AA000001 /* TARSPrimaryButton.m */,
 			);
 			path = Components;
 			sourceTree = "<group>";
@@ -321,6 +336,9 @@
 				BB00000200000019AA000001 /* TARSStatusDot.m in Sources */,
 				BB0000020000001AAA000001 /* TARSCard.m in Sources */,
 				BB0000020000001BAA000001 /* OnboardingViewController.m in Sources */,
+				BB00000200000020AA000001 /* TARSHUDPanel.m in Sources */,
+				BB00000200000021AA000001 /* TARSCommandChip.m in Sources */,
+				BB00000200000022AA000001 /* TARSPrimaryButton.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

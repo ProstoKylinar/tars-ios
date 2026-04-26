@@ -61,14 +61,23 @@ NS_ASSUME_NONNULL_BEGIN
 // Mono: данные (батарея %, latency ms, версия)
 #define TARS_FONT_MONO      [UIFont monospacedSystemFontOfSize:12.f weight:UIFontWeightRegular]
 #define TARS_FONT_MONO_SM   [UIFont monospacedSystemFontOfSize:11.f weight:UIFontWeightRegular]
+// Mono CAPS: HUD-лейблы секций (TELEMETRY / DEVICE / LINK)
+#define TARS_FONT_MONO_CAPS [UIFont monospacedSystemFontOfSize:10.f weight:UIFontWeightSemibold]
+// Mono LG: command-чипы (CHAT / VIEW / NET / TRNS)
+#define TARS_FONT_MONO_LG   [UIFont monospacedSystemFontOfSize:11.f weight:UIFontWeightSemibold]
+// Primary button label: широкий трекинг
+#define TARS_FONT_PRIMARY   [UIFont systemFontOfSize:13.f weight:UIFontWeightSemibold]
 
 // ─── Геометрия ────────────────────────────────────────────────────────────────
 #define TARS_RADIUS_SM  6.f
 #define TARS_RADIUS     12.f
 #define TARS_RADIUS_LG  16.f
 #define TARS_MARGIN     20.f
+#define TARS_GAP_SM     6.f
 #define TARS_GAP        12.f
+#define TARS_GAP_LG     20.f
 #define TARS_BORDER_W   0.5f
+#define TARS_HUD_LINE_W 1.f
 
 // ─── NSUserDefaults ключи ─────────────────────────────────────────────────────
 static NSString *const kTARSOnboardingDoneKey = @"TARSOnboardingDone";
