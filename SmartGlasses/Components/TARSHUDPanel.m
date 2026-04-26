@@ -27,8 +27,7 @@ static NSString *const kScanAnimKey = @"tars.hud.scan";
 @property (nonatomic, strong) UILabel       *deviceStatusLabel;
 
 @property (nonatomic, strong) UILabel       *linkLabel;     // LINK
-@property (nonatomic, strong) UILabel       *linkURLLabel;
-@property (nonatomic, strong) UILabel       *linkStatusLabel;
+@property (nonatomic, strong) UILabel       *linkStatusLabel;  // справа: ONLINE / OFFLINE
 
 @property (nonatomic, strong) NSTimer       *clockTimer;
 
@@ -151,19 +150,12 @@ static NSString *const kScanAnimKey = @"tars.hud.scan";
     _linkLabel.text = @"LINK";
     [self addSubview:_linkLabel];
 
-    _linkURLLabel = [[UILabel alloc] init];
-    _linkURLLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    _linkURLLabel.font = TARS_FONT_MONO_SM;
-    _linkURLLabel.textColor = TARS_TEXT;
-    _linkURLLabel.textAlignment = NSTextAlignmentRight;
-    _linkURLLabel.text = @"—";
-    [self addSubview:_linkURLLabel];
-
     _linkStatusLabel = [[UILabel alloc] init];
     _linkStatusLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _linkStatusLabel.font = TARS_FONT_MONO_SM;
     _linkStatusLabel.textColor = TARS_TEXT_DIM;
-    _linkStatusLabel.text = @"Standby";
+    _linkStatusLabel.textAlignment = NSTextAlignmentRight;
+    _linkStatusLabel.text = @"STANDBY";
     [self addSubview:_linkStatusLabel];
 }
 
@@ -243,17 +235,13 @@ static NSString *const kScanAnimKey = @"tars.hud.scan";
         [_divider.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-rightPad],
         [_divider.heightAnchor  constraintEqualToConstant:0.5],
 
-        // LINK section header
-        [_linkLabel.topAnchor      constraintEqualToAnchor:_divider.bottomAnchor constant:12],
-        [_linkLabel.leadingAnchor  constraintEqualToAnchor:self.leadingAnchor constant:leftPad],
-        [_linkURLLabel.centerYAnchor constraintEqualToAnchor:_linkLabel.centerYAnchor],
-        [_linkURLLabel.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-rightPad],
-        [_linkURLLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:_linkLabel.trailingAnchor constant:8],
-
-        // Link status (one line below)
-        [_linkStatusLabel.topAnchor      constraintEqualToAnchor:_linkLabel.bottomAnchor constant:4],
-        [_linkStatusLabel.leadingAnchor  constraintEqualToAnchor:self.leadingAnchor constant:leftPad],
-        [_linkStatusLabel.bottomAnchor   constraintLessThanOrEqualToAnchor:self.bottomAnchor constant:-topPad],
+        // LINK section: статус справа от заголовка (симметрично с DEVICE row)
+        [_linkLabel.topAnchor          constraintEqualToAnchor:_divider.bottomAnchor constant:12],
+        [_linkLabel.leadingAnchor      constraintEqualToAnchor:self.leadingAnchor constant:leftPad],
+        [_linkStatusLabel.centerYAnchor  constraintEqualToAnchor:_linkLabel.centerYAnchor],
+        [_linkStatusLabel.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-rightPad],
+        [_linkStatusLabel.leadingAnchor  constraintGreaterThanOrEqualToAnchor:_linkLabel.trailingAnchor constant:8],
+        [_linkLabel.bottomAnchor       constraintLessThanOrEqualToAnchor:self.bottomAnchor constant:-topPad],
     ]];
 
     _batteryFillWidth = [_batteryFill.widthAnchor constraintEqualToConstant:0];
@@ -296,11 +284,6 @@ static NSString *const kScanAnimKey = @"tars.hud.scan";
 - (void)setBatteryCharging:(BOOL)batteryCharging {
     _batteryCharging = batteryCharging;
     [self _updateBattery];
-}
-
-- (void)setLinkURL:(NSString *)linkURL {
-    _linkURL = [linkURL copy];
-    self.linkURLLabel.text = linkURL.length ? linkURL : @"—";
 }
 
 - (void)setLinkStatusText:(NSString *)linkStatusText {

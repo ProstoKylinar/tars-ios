@@ -132,14 +132,25 @@ static NSArray<NSString *> *kCancelKeywords;
     self.isInCancelMode = NO;
     self.isInQueryMode = NO;
 
-    // Деактивируем сессию явно — иначе PlayAndRecord держит A2DP-поток занятым
-    // и AudioServicesPlaySystemSound не может воспроизвестись немедленно через BT.
-    NSError *deactivateError;
+    // НЕ деактивируем AVAudioSession — оставляем PlayAndRecord активной.
+    // Это критично для работы в background (заблокированный телефон):
+    // если деактивировать здесь, после TTS startListening не сможет сделать setActive:YES
+    // в background и упадёт с error 560557684 (cannotInterruptOthers).
+    // Tap снят выше → оранжевый mic-индикатор гаснет автоматически.
+    // Полная деактивация делается в teardownAudioSession при отключении очков.
+
+    NSLog(@"[TARSHotword] Остановил прослушивание (сессия осталась активной)");
+}
+
+/// Полностью деактивирует AVAudioSession. Вызывается ТОЛЬКО при отключении очков
+/// (teardownSDK), не при обычном stopListening.
+- (void)teardownAudioSession {
+    [self stopListening];
+    NSError *err;
     [[AVAudioSession sharedInstance] setActive:NO
                                    withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
-                                         error:&deactivateError];
-
-    NSLog(@"[TARSHotword] Остановил прослушивание");
+                                         error:&err];
+    NSLog(@"[TARSHotword] Аудиосессия полностью деактивирована");
 }
 
 #pragma mark - Mode switching

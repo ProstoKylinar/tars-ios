@@ -54,8 +54,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// По окончании речи вызывает queryTranscribed: делегата.
 - (void)startListeningForQuery;
 
-/// Остановить прослушивание полностью
+/// Остановить прослушивание полностью.
+/// AVAudioSession ОСТАЁТСЯ активной (PlayAndRecord) — иначе в background
+/// startListening не сможет реактивировать сессию (error 560557684).
 - (void)stopListening;
+
+/// Полностью деактивировать AVAudioSession — вызывать ТОЛЬКО при отключении очков
+/// (teardownSDK). После этого startListening нужно будет активировать сессию заново.
+- (void)teardownAudioSession;
 
 @end
 

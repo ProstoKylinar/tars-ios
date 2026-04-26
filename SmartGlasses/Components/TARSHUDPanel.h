@@ -27,9 +27,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSInteger batteryLevel;
 @property (nonatomic, assign) BOOL batteryCharging;
 
-/// LINK-секция
-@property (nonatomic, copy, nullable) NSString *linkURL;           // "api.tars-tech.ru"
-@property (nonatomic, copy, nullable) NSString *linkStatusText;    // "Online · 42ms"
+/// LINK-секция (URL пользователю не показываем — только статус)
+@property (nonatomic, copy, nullable) NSString *linkStatusText;    // "ONLINE" / "OFFLINE" / "PROCESSING"
 @property (nonatomic, strong, nullable) UIColor *linkStatusColor;
 
 /// Запускает / останавливает scan-line анимацию (для состояния "обрабатывает")

@@ -147,7 +147,7 @@
     _hudPanel.linkState   = TARSStatusDotStateOff;
     _hudPanel.deviceStatusText = @"NO SIGNAL";
     _hudPanel.deviceStatusColor = TARS_ERR;
-    _hudPanel.linkStatusText = @"Standby";
+    _hudPanel.linkStatusText = @"STANDBY";
     [self.view addSubview:_hudPanel];
 }
 
@@ -430,7 +430,7 @@
     CGFloat m  = TARS_MARGIN;
     CGFloat g  = TARS_GAP;
     CGFloat chipH = 88.f;
-    CGFloat hudH  = 150.f;
+    CGFloat hudH  = 132.f;
     CGFloat primaryH = 52.f;
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
 
@@ -614,8 +614,9 @@
 
 - (void)glassesSDKWrapperDidDeactivate {
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.hudPanel.linkState      = TARSStatusDotStateOff;
-        self.hudPanel.linkStatusText = @"Standby";
+        self.hudPanel.linkState       = TARSStatusDotStateOff;
+        self.hudPanel.linkStatusText  = @"STANDBY";
+        self.hudPanel.linkStatusColor = TARS_TEXT_DIM;
         [self.hudPanel setBusy:NO];
     });
 }
@@ -677,15 +678,13 @@
     dispatch_async(dispatch_get_main_queue(), ^{
         if (ok) {
             self.hudPanel.linkState       = TARSStatusDotStateConnected;
-            self.hudPanel.linkURL         = @"api.tars-tech.ru";
-            self.hudPanel.linkStatusText  = version ? [NSString stringWithFormat:@"Online · %@", version] : @"Online";
+            self.hudPanel.linkStatusText  = @"ONLINE";
             self.hudPanel.linkStatusColor = TARS_OK;
             [self.hudPanel setBusy:NO];
-            // версия в навбаре
+            // версия в навбаре (без URL)
             if (version) self.titleVersionLabel.text = [NSString stringWithFormat:@"v%@", version];
         } else {
             self.hudPanel.linkState       = TARSStatusDotStateError;
-            self.hudPanel.linkURL         = @"api.tars-tech.ru";
             self.hudPanel.linkStatusText  = @"OFFLINE";
             self.hudPanel.linkStatusColor = TARS_ERR;
             [self.hudPanel setBusy:NO];

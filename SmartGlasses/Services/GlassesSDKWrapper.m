@@ -16,6 +16,7 @@
 #import <QCSDK/OdmBleConstants.h>
 #import <Speech/Speech.h>
 #import <AVFoundation/AVFoundation.h>
+#import <UIKit/UIKit.h>
 
 /// Ключи языков перевода в NSUserDefaults
 static NSString *const kTranslateLangKey     = @"TARSTranslateTo";
@@ -92,8 +93,30 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
         [QCSDKManager shareInstance].delegate = self;
         [TTSService shared].delegate = self;
         [TARSHotwordDetector shared].delegate = self;
+
+        // Foreground recovery: если по какой-то причине hotword остановился
+        // (interruption от звонка, пинг от Siri и т.п.) — при возврате app в Active
+        // безопасно перезапускаем. В background hotword НЕ останавливаем —
+        // AVAudioSession остаётся активной из-за фикса в TARSHotwordDetector.
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(_appDidBecomeActive)
+                                                     name:UIApplicationDidBecomeActiveNotification
+                                                   object:nil];
     }
     return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+#pragma mark - Foreground recovery
+
+- (void)_appDidBecomeActive {
+    if ([QCSDKManager shareInstance].delegate != self) return;
+    if (self.isBusy) return;
+    // Идемпотентно: если уже слушает, ничего не сломается
+    [[TARSHotwordDetector shared] startListening];
 }
 
 #pragma mark - Сеттер visionMode
@@ -191,7 +214,9 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     [QCSDKManager shareInstance].delegate = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyRetrieveFinish object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:OdmNotifyD2P object:nil];
-    [[TARSHotwordDetector shared] stopListening];
+    // Полная деактивация: останавливает hotword И освобождает AVAudioSession.
+    // Только здесь, не в обычном stopListening — иначе background-recording ломается.
+    [[TARSHotwordDetector shared] teardownAudioSession];
     [[TTSService shared] stopSpeaking];
     [[QCSDKManager shareInstance] stopAIChat];
 
@@ -753,6 +778,8 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
     if (!self.isBusy) return; // уже сброшено через cancelCurrentOperation
     self.isBusy = NO;
     // QGAISpeakModeStop не нужен — мы и не входили в режим Start.
+    // AVAudioSession остаётся активной с прошлого startListening, поэтому
+    // повторный startListening безопасен и в background.
     [[TARSHotwordDetector shared] startListening];
 
     if ([self.delegate respondsToSelector:@selector(glassesSDKWrapperDidFinishProcessing)]) {
