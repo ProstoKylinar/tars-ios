@@ -636,7 +636,11 @@ static NSString *const kVisionModeKey = @"TARSVisionMode";
 
     self.pendingVoiceActivation = block;
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+    // 0.2с — достаточно чтобы хвост слова "ТАРС" затих, но не пропустить
+    // команду если пользователь говорит "ТАРС, сделай фото..." одной фразой.
+    // Было 0.9с — за это время пользователь успевал произнести всю команду,
+    // и query-задача стартовала уже в тишину.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(),
                    block);
 }
